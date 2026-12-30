@@ -102,3 +102,23 @@ func TestNativeFolderPagingODataAndEncoding(t *testing.T) {
 		})
 	}
 }
+
+func TestNativePaginationDiagnosticRedactsValues(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"/admin/exchange/mailboxes('SECRET-mailbox')/folders/", "/admin/exchange/mailboxes('<key>')/folders/<empty>"},
+		{"/admin/exchange/Mailboxes(SECRET-mailbox)/Folders()", "/admin/exchange/Mailboxes(<key>)/Folders()"},
+		{"/admin/exchange/mailboxes/SECRET-mailbox/folders('SECRET-folder')/items", "/admin/exchange/mailboxes/<key>/folders('<key>')/items"},
+		{"/admin/exchange/mailboxes(%22SECRET-mailbox%22)/folders", "/admin/exchange/mailboxes(\"<key>\")/folders"},
+		{"/admin/exchange/mailboxes('SECRET-mailbox')?authtoken=SECRET-token", "/admin/exchange/mailboxes(<unrecognized>)"},
+	} {
+		if got := collectionShape(tc.path); got != tc.want || strings.Contains(got, "SECRET") {
+			t.Errorf("diagnostic %q, want %q", got, tc.want)
+		}
+	}
+	const current = "/admin/exchange/mailboxes/MBX:one@tenant/folders"
+	want := collectionForTest(t, current)
+	_, err := nextCollectionPath("https://graph.microsoft.com/v1.0", current, "https://graph.microsoft.com/v1.0/admin/exchange/mailboxes(SECRET-mailbox)/folders/?$skiptoken=SECRET-token", want)
+	if err == nil || !strings.Contains(err.Error(), "structure=") || strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "skiptoken") {
+		t.Fatalf("unsafe/missing diagnostic: %v", err)
+	}
+}

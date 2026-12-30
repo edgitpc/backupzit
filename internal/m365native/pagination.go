@@ -106,7 +106,7 @@ func nextCollectionPath(graph, current, next string, want collectionID) (string,
 	path := strings.TrimPrefix(u.EscapedPath(), base.EscapedPath())
 	actual, e := nativeCollection(path)
 	if e != nil {
-		return refuse("unsupported mailbox collection URL form")
+		return refuse("unsupported mailbox collection URL form (structure=" + collectionShape(path) + ")")
 	}
 	if actual != want {
 		return refuse("different mailbox, folder or collection")
@@ -115,4 +115,58 @@ func nextCollectionPath(graph, current, next string, want collectionID) (string,
 		path += "?" + u.RawQuery
 	}
 	return path, nil
+}
+
+// collectionShape reports only known API labels and punctuation, never resource
+// IDs, opaque query values or arbitrary path content. A rejected nextLink stays
+// rejected: diagnostics must not weaken the request gate.
+func collectionShape(path string) string {
+	known := func(name string) bool {
+		switch strings.ToLower(name) {
+		case "admin", "exchange", "mailboxes", "folders", "items", "v1.0", "beta":
+			return true
+		}
+		return false
+	}
+	var out []string
+	for i, raw := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if i >= 20 {
+			out = append(out, "<more>")
+			break
+		}
+		part, err := url.PathUnescape(raw)
+		if err != nil {
+			out = append(out, "<invalid-encoding>")
+			continue
+		}
+		if part == "" {
+			out = append(out, "<empty>")
+			continue
+		}
+		if known(part) {
+			out = append(out, part)
+			continue
+		}
+		name, key, keyed := strings.Cut(part, "(")
+		if !keyed || !known(name) {
+			out = append(out, "<key>")
+			continue
+		}
+		if !strings.HasSuffix(key, ")") {
+			out = append(out, name+"(<unrecognized>)")
+			continue
+		}
+		key = strings.TrimSuffix(key, ")")
+		shape := "<key>"
+		switch {
+		case key == "":
+			shape = ""
+		case strings.HasPrefix(key, "'") && strings.HasSuffix(key, "'"):
+			shape = "'<key>'"
+		case strings.HasPrefix(key, "\"") && strings.HasSuffix(key, "\""):
+			shape = "\"<key>\""
+		}
+		out = append(out, name+"("+shape+")")
+	}
+	return "/" + strings.Join(out, "/")
 }

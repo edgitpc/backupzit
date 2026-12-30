@@ -153,7 +153,8 @@ The sample is bounded to 20 items, 128 MiB response/total decoded payload, and
 mailbox, untrusted import hosts, redirects, expired import sessions, changed
 source items, missing exports and corrupt local bytes are rejected. Continuation
 links accept equivalent URL escaping and slash/OData quoted keys, while matching
-the exact mailbox and folder collection and preserving the opaque query. Larger
+the exact mailbox and folder collection and preserving the opaque query. A rejected
+URL reports only its redacted structure, without resource IDs or query values. Larger
 items and production-scale checkpointing are later milestones.
 
 Cleanup is manual: remove only the explicitly named lab restore folder after
