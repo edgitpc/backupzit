@@ -63,6 +63,10 @@ func (c *Client) Close() {
 }
 
 func (c *Client) graphJSON(ctx context.Context, method, path string, body, out any, readOnly bool) error {
+	return c.graphJSONHeaders(ctx, method, path, body, out, readOnly, nil)
+}
+
+func (c *Client) graphJSONHeaders(ctx context.Context, method, path string, body, out any, readOnly bool, headers http.Header) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return errors.New("cannot encode Microsoft request")
@@ -76,7 +80,7 @@ func (c *Client) graphJSON(ctx context.Context, method, path string, body, out a
 		if err != nil {
 			return err
 		}
-		status, header, data, err := c.exchange(ctx, method, c.graph+path, raw, tok)
+		status, header, data, err := c.exchangeHeaders(ctx, method, c.graph+path, raw, tok, headers)
 		if err != nil {
 			return err
 		} // never replay an uncertain write
@@ -109,9 +113,18 @@ func (c *Client) graphJSON(ctx context.Context, method, path string, body, out a
 }
 
 func (c *Client) exchange(ctx context.Context, method, address string, body []byte, token string) (int, http.Header, []byte, error) {
+	return c.exchangeHeaders(ctx, method, address, body, token, nil)
+}
+
+func (c *Client) exchangeHeaders(ctx context.Context, method, address string, body []byte, token string, headers http.Header) (int, http.Header, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, address, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, nil, errors.New("invalid Microsoft request")
+	}
+	for k, vs := range headers {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)

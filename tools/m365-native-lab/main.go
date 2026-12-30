@@ -121,7 +121,21 @@ func run(args []string, out io.Writer) error {
 		if e != nil {
 			return e
 		}
-		return encode(map[string]any{"directory": *dir, "items": len(v.Items), "readableCatalog": true, "version": v.Version})
+		bodies := 0
+		bodiesWithText := 0
+		truncated := 0
+		for _, it := range v.Items {
+			if it.Preview != nil && it.Preview.BodyAvailable {
+				bodies++
+				if strings.TrimSpace(it.Preview.Body) != "" {
+					bodiesWithText++
+				}
+			}
+			if it.Preview != nil && it.Preview.BodyTruncated {
+				truncated++
+			}
+		}
+		return encode(map[string]any{"directory": *dir, "items": len(v.Items), "readableCatalog": true, "version": v.Version, "bodiesAvailable": bodies, "bodiesWithText": bodiesWithText, "bodiesTruncated": truncated})
 	case "capture":
 		v, e := c.CaptureSample(ctx, *mailbox, *folder, *dir, *limit)
 		if e != nil {

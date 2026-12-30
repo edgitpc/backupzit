@@ -261,23 +261,42 @@ The repository and external key must first have been created with `repo-init`
 as described above. Existing captures are not enriched in place or overwritten.
 The command prints a summary, not private message subjects or bodies.
 
-Readable fields come from native `mailboxItem.singleValueExtendedProperties`,
-not from parsing the opaque payload or assuming Outlook/native IDs match. Each
-property response must return the original native item ID and change key. The
-export must then return the same key before the manifest commits. If the source
-changes, capture fails instead of attaching a current preview to older content. Numeric property IDs are compared by
-type and hexadecimal value, so padding such as `String 0x37` / `String 0x0037`
-does not change identity. A mismatched property still fails; diagnostics show only
-its type/hex identifier or a redacted format marker, never the property value.
-For this small proof, properties are read individually using documented `eq`
-filters; this is deliberately not the final high-throughput collector.
+Readable fields first come from native
+`mailboxItem.singleValueExtendedProperties`, not from parsing the opaque payload.
+Every property response must return the original native item ID and change key.
+The export must then return the same key before the manifest commits. If the
+source changes, capture fails instead of attaching a current preview to older
+content. Numeric property IDs are compared by type and hexadecimal value, so
+padding such as `String 0x37` / `String 0x0037` does not change identity. A
+mismatched property still fails; diagnostics show only its type/hex identifier
+or a redacted format marker, never the property value. For this small proof,
+properties are read individually using documented `eq` filters; this is not the
+final high-throughput collector.
 
-Plain text is bounded to 128 KiB per message with explicit truncation state;
-missing bodies/flags/times remain missing. The encrypted manifest has a 4 MiB
-bound. To/Cc are display-recipient properties, not a complete SMTP recipient
-catalog. Attachment presence comes from message flags. Attachment names/content
-and MIME/HTML previews are not collected in this milestone. Original attachments
-remain within the unchanged native import/export payload.
+The first live workspace test showed that native `String 0x1000` was absent for
+three ordinary messages even though their metadata was readable. When that
+property is absent, capture now reads
+`GET /users/{source}/messages/{item}?$select=id,changeKey,body` with
+`Prefer: outlook.body-content-type="text"`. This uses the same application's
+existing `Mail.Read` permission. A fallback body is accepted **only** if the
+returned ID exactly equals the native item ID, its nonempty change key exactly
+equals the native version, and its body explicitly has type `text` and a content
+value. A genuinely empty text body is valid. An invalid ID, identity/version
+mismatch, omitted body, HTML response, denied request or network failure aborts
+the new capture. There is no guessed ID conversion or subject/date lookup.
+This runtime compatibility check must pass for each item; compatibility is not
+assumed for every native/Outlook identifier format.
+
+Plain text is bounded to 128 KiB per message with explicit truncation state.
+The capture summary reports `bodiesAvailable`, `bodiesWithText` and
+`bodiesTruncated`, without displaying private content. Old snapshots with missing
+bodies remain readable with their original honest unavailable-body state; a new
+capture and snapshot are needed to obtain body previews. Flags/times can still be
+absent. The encrypted manifest has a 4 MiB bound. To/Cc are display-recipient
+properties, not a complete SMTP recipient catalog. Attachment presence comes from
+message flags. Attachment names/content and MIME/HTML previews are not collected
+in this milestone. Original attachments remain within the unchanged native
+import/export payload. Browser rendering still uses text nodes, never HTML.
 
 ### Start in browse mode
 
@@ -353,3 +372,4 @@ Primary references:
 - [Read native item extended properties](https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get?view=graph-rest-1.0)
 - [Plain-text body property](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagbody-canonical-property)
 - [Message flags](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagmessageflags-canonical-property)
+- [Read a message and request a plain-text body](https://learn.microsoft.com/en-us/graph/api/message-get?view=graph-rest-1.0)

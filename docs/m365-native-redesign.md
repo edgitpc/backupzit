@@ -111,8 +111,12 @@ the dedicated encrypted snapshots. A `capture-readable` command records native
 extended properties and a bounded plain-text body, requiring the listed item ID
 and change key on every property read and on the subsequent export. Both readable
 metadata and the opaque restore bytes commit together. No parsing of export bytes
-or unproven Outlook/native ID mapping is used. Version-1 captures keep working
-with an explicit unavailable-preview state.
+or guessed Outlook/native ID conversion is used. If the native plain-text body
+property is absent, a read-only Graph message request asks for a text body. That
+response must prove exact item-ID and change-key equality with the native item;
+otherwise the capture aborts. Omitted bodies or unexpected HTML also fail the
+new capture. Version-1 captures and older version-2 captures keep working with
+explicit unavailable-preview states where appropriate.
 
 The workspace supports account navigation, exact capture-point selection, scoped
 search, sorting, attachment-presence filtering, multi-selection, plain-text
@@ -132,9 +136,12 @@ and 200 catalog points. There is no attachment download, rich MIME/HTML preview,
 full mailbox tree or other service adapter yet. Automated tests cover encrypted
 catalog data, source-version binding, selection, authorization boundaries,
 expiry/replay, cancellation and uncertainty. Browser testing uses synthetic
-snapshots and a mock restore callback, not a live Microsoft mutation. A live test
-of readable property responses and selected repository-based restoration remains
-necessary before building production integration on this foundation.
+snapshots and a mock restore callback, not a live Microsoft mutation. A subsequent
+live browse test confirmed three real message rows, subjects, sender/recipient
+metadata, dates, search and selection, but found all three plain-text bodies
+absent from the native properties. The Graph body fallback is therefore a
+separate live acceptance step, as is selected repository-based restoration,
+before building production integration on this foundation.
 
 ## Subsequent implementation boundaries
 

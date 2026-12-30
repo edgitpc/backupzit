@@ -56,7 +56,7 @@ func (c *Client) captureSample(ctx context.Context, mailbox, folder, dir string,
 	previews := map[string]*MailPreview{}
 	if user != "" {
 		for _, item := range items {
-			preview, e := c.mailPreview(ctx, mailbox, folder, item)
+			preview, e := c.mailPreview(ctx, mailbox, folder, user, item)
 			if e != nil {
 				return nil, e
 			}

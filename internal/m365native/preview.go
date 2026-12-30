@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -17,7 +18,8 @@ const maxPreviewBody = 128 << 10
 
 // MailPreview is captured from the SAME native mailbox item and changeKey as
 // its opaque payload. Body is plain text, never HTML. Missing properties remain
-// distinguishable from false/empty values. No Outlook/native ID mapping is used.
+// distinguishable from false/empty values. A Graph body fallback is accepted
+// only after exact response item-ID and change-key checks against the native item.
 type MailPreview struct {
 	Subject        string     `json:"subject"`
 	SenderName     string     `json:"senderName,omitempty"`
@@ -82,7 +84,7 @@ func (c *Client) CaptureReadableSample(ctx context.Context, user, folder, dir st
 	}
 	return nil, errors.New("select a native mail folder belonging to the source mailbox")
 }
-func (c *Client) mailPreview(ctx context.Context, mailbox, folder string, item Item) (*MailPreview, error) {
+func (c *Client) mailPreview(ctx context.Context, mailbox, folder, user string, item Item) (*MailPreview, error) {
 	p, e := mailboxPath(mailbox)
 	if e != nil {
 		return nil, e
@@ -135,6 +137,13 @@ func (c *Client) mailPreview(ctx context.Context, mailbox, folder string, item I
 		out.HasAttachments = &attach
 	}
 	out.Body, out.BodyAvailable = values[previewProperties[8]]
+	if !out.BodyAvailable {
+		out.Body, e = c.messageBody(ctx, user, item)
+		if e != nil {
+			return nil, e
+		}
+		out.BodyAvailable = true
+	}
 	if len(out.Body) > maxPreviewBody {
 		out.Body = out.Body[:maxPreviewBody]
 		for !utf8.ValidString(out.Body) {
@@ -175,4 +184,44 @@ func previewPropertyShape(s string) string {
 		return "unrecognized-format"
 	}
 	return parts[1] + " 0x" + parts[2]
+}
+
+// messageBody reads the supported message body field rather than depending on
+// PR_BODY being exposed through native extended properties. Native IDs are not
+// assumed interchangeable with Outlook IDs: each successful response must prove
+// the exact requested ID AND native changeKey. An invalid ID, omitted body,
+// unsupported type, permission error or mismatch fails this capture. There is
+// deliberately no subject/date search or guessed ID conversion fallback.
+// https://learn.microsoft.com/en-us/graph/api/message-get?view=graph-rest-1.0
+func (c *Client) messageBody(ctx context.Context, user string, item Item) (string, error) {
+	if !validUPN(user) || item.ID == "" || item.ChangeKey == "" {
+		return "", errors.New("missing source identity for message body capture")
+	}
+	var x struct {
+		ID        string `json:"id"`
+		ChangeKey string `json:"changeKey"`
+		Body      *struct {
+			ContentType string  `json:"contentType"`
+			Content     *string `json:"content"`
+		} `json:"body"`
+	}
+	query := url.Values{"$select": {"id,changeKey,body"}}
+	path := "/users/" + url.PathEscape(user) + "/messages/" + url.PathEscape(item.ID) + "?" + query.Encode()
+	headers := http.Header{"Prefer": {`outlook.body-content-type="text"`}}
+	if e := c.graphJSONHeaders(ctx, http.MethodGet, path, nil, &x, true, headers); e != nil {
+		return "", fmt.Errorf("read matching message body: %w", e)
+	}
+	if x.ID != item.ID || x.ChangeKey == "" || x.ChangeKey != item.ChangeKey {
+		return "", errors.New("message body identity or version differs from the native capture; no complete capture was saved")
+	}
+	if x.Body == nil || x.Body.Content == nil {
+		return "", errors.New("Microsoft omitted the message body; no complete readable capture was saved")
+	}
+	if !strings.EqualFold(x.Body.ContentType, "text") {
+		return "", errors.New("Microsoft did not return the requested plain-text message body; no complete readable capture was saved")
+	}
+	if !utf8.ValidString(*x.Body.Content) {
+		return "", errors.New("Microsoft returned an invalid message body encoding")
+	}
+	return *x.Body.Content, nil
 }

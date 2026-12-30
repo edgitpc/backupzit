@@ -57,9 +57,13 @@ See [the lab walkthrough](m365-native-lab.md#8-browse-a-captured-native-mail-sam
   folder, account, restore point or wider catalog. Body search requires an actual
   indexed body: never imply coverage that does not exist.
 - Previews and search results come from metadata/readable representations stored
-  with the same captured version as the native restore payload. The first mail implementation uses native extended properties with the
-  same native item ID/change key, avoiding cross-API mapping. Prove native/Outlook
-  item ID interoperability before using a separate API for metadata or MIME. Do not parse or reconstruct opaque export data to fake a preview.
+  with the same captured version as the native restore payload. Native extended
+  properties use the same item ID/change key. A fallback Graph message-body read
+  must prove exact returned item-ID and change-key equality with that native
+  version before its plain text can be committed. Failed compatibility is an
+  error, not permission to guess a mapping or search by subject/date. Other ID
+  formats or MIME adapters need their own validated interoperability path. Do
+  not parse or reconstruct opaque export data to fake a preview.
 
 ## Recovery and operational guarantees
 

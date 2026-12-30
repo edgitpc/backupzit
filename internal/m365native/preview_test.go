@@ -158,3 +158,97 @@ func TestPreviewPropertyIdentityAndRedactedDiagnostics(t *testing.T) {
 		t.Fatal("missing safe property diagnostic", e)
 	}
 }
+
+func TestReadableBodyFallbackChecksIdentityAndVersion(t *testing.T) {
+	x := newFakeExchange(t)
+	x.previewFailure = "body-missing-native"
+	dir := filepath.Join(t.TempDir(), "sample")
+	b, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", dir, 2)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if x.bodyCalls != 2 || x.folderCreates != 0 || x.imports != 0 {
+		t.Fatal("wrong body request count or mailbox mutation")
+	}
+	for _, it := range b.Items {
+		if !it.Preview.BodyAvailable || !strings.Contains(it.Preview.Body, "Graph plain text body "+it.ID) {
+			t.Fatal("missing captured fallback body")
+		}
+	}
+	loaded, _, e := LoadBundle(dir)
+	if e != nil || loaded.Items[0].Preview.Body != b.Items[0].Preview.Body {
+		t.Fatal("body did not survive committed capture", e)
+	}
+	root := t.TempDir()
+	repoDir, key := filepath.Join(root, "repo"), filepath.Join(root, "key")
+	if e = InitRepository(context.Background(), repoDir, key); e != nil {
+		t.Fatal(e)
+	}
+	saved, e := StoreSample(context.Background(), repoDir, key, dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Rename(dir, dir+"-offline"); e != nil {
+		t.Fatal(e)
+	}
+	reopened, e := LoadRepositorySample(context.Background(), repoDir, key, saved.Snapshot)
+	if e != nil || reopened.Manifest.Items[0].Preview.Body != b.Items[0].Preview.Body {
+		t.Fatal("encrypted body round trip", e)
+	}
+	if x.bodyCalls != 2 {
+		t.Fatal("offline repository read fetched a live body")
+	}
+	result, e := x.client.RestoreRepositorySelection(context.Background(), repoDir, key, saved.Snapshot, []string{"item1"}, "target@example.test", filepath.Join(root, "restore.jsonl"), nil)
+	if e != nil || result.Restored != 1 || string(x.imported[0]) != string(x.payloads["item1"]) {
+		t.Fatal("restore did not use original native bytes", e)
+	}
+}
+func TestReadableBodyFallbackNeverUsesDifferentVersionOrHTML(t *testing.T) {
+	x := newFakeExchange(t)
+	for _, failure := range []string{"body-changed", "body-other-id", "body-html", "body-omitted", "body-no-content", "body-forbidden", "body-redirect"} {
+		x.previewFailure = failure
+		dir := filepath.Join(t.TempDir(), "sample")
+		_, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", dir, 2)
+		if e == nil {
+			t.Fatal("accepted", failure)
+		}
+		if strings.Contains(e.Error(), "SECRET") || strings.Contains(e.Error(), "https:") {
+			t.Fatal("body error leaked data", e)
+		}
+		if _, e = os.Stat(filepath.Join(dir, "manifest.json")); !os.IsNotExist(e) {
+			t.Fatal("bad body published a complete capture", failure)
+		}
+	}
+	if x.folderCreates != 0 || x.imports != 0 {
+		t.Fatal("body collection modified the mailbox")
+	}
+}
+func TestReadableBodyEmptyAndTruncationRemainExplicit(t *testing.T) {
+	x := newFakeExchange(t)
+	for _, mode := range []string{"body-empty", "body-long"} {
+		x.previewFailure = mode
+		b, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", filepath.Join(t.TempDir(), "sample"), 2)
+		if e != nil {
+			t.Fatal(e)
+		}
+		p := b.Items[0].Preview
+		if !p.BodyAvailable {
+			t.Fatal("available body marked missing")
+		}
+		if mode == "body-empty" && (p.Body != "" || p.BodyTruncated) {
+			t.Fatal("empty body confused with absent/truncated body")
+		}
+		if mode == "body-long" && (!p.BodyTruncated || len(p.Body) != maxPreviewBody) {
+			t.Fatal("long body not bounded")
+		}
+	}
+}
+func TestNativeBodyAvoidsUnnecessaryOutlookRead(t *testing.T) {
+	x := newFakeExchange(t)
+	if _, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", filepath.Join(t.TempDir(), "sample"), 2); e != nil {
+		t.Fatal(e)
+	}
+	if x.bodyCalls != 0 {
+		t.Fatal("queried Outlook despite native body being available")
+	}
+}

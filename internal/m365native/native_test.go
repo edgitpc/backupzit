@@ -35,6 +35,7 @@ type fakeExchange struct {
 	server                             *httptest.Server
 	cfg                                Config
 	tokenCalls, folderCreates, imports int
+	bodyCalls                          int
 	next                               string
 	importAddress                      string
 	expire                             bool
@@ -142,6 +143,49 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 				box = targetBox
 			}
 			j(200, map[string]string{"primaryMailboxId": box})
+		case r.Method == "GET" && strings.HasPrefix(p, "/v1.0/users/") && strings.Contains(p, "/messages/"):
+			x.bodyCalls++
+			if !strings.HasPrefix(p, "/v1.0/users/source@example.test/messages/") || r.URL.Query().Get("$select") != "id,changeKey,body" || r.Header.Get("Prefer") != `outlook.body-content-type="text"` {
+				t.Error("body request lacks source scope or text preference")
+			}
+			id := p[strings.LastIndex(p, "/")+1:]
+			ck := "ck1"
+			if id == "item2" {
+				ck = "ck2"
+			}
+			text := "Graph plain text body " + id + " <script>not executable</script>"
+			if x.previewFailure == "body-long" {
+				text = strings.Repeat("α", maxPreviewBody)
+			}
+			if x.previewFailure == "body-empty" {
+				text = ""
+			}
+			body := map[string]any{"contentType": "text", "content": text}
+			if x.previewFailure == "body-html" {
+				body["contentType"] = "html"
+			}
+			if x.previewFailure == "body-no-content" {
+				delete(body, "content")
+			}
+			if x.previewFailure == "body-omitted" {
+				body = nil
+			}
+			if x.previewFailure == "body-changed" {
+				ck = "new-key"
+			}
+			if x.previewFailure == "body-other-id" {
+				id = "different-item"
+			}
+			if x.previewFailure == "body-forbidden" {
+				j(403, map[string]any{"error": map[string]string{"code": "ErrorAccessDenied", "message": "SECRET-body-token"}})
+				return
+			}
+			if x.previewFailure == "body-redirect" {
+				w.Header().Set("Location", "https://evil.example/SECRET-body-token")
+				w.WriteHeader(302)
+				return
+			}
+			j(200, map[string]any{"id": id, "changeKey": ck, "body": body})
 		case r.Method == "GET" && strings.HasSuffix(p, "/folders"):
 			if x.throttle {
 				x.throttle = false
@@ -173,6 +217,9 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 				values := map[string]string{"String 0x0037": "Subject <script>alert('x')</script> " + id, "String 0x0C1A": "Sender", "String 0x5D01": "sender@example.test", "String 0x0E04": "Recipient", "SystemTime 0x0E06": "2026-12-30T07:00:00Z", "Integer 0x0E07": "17", "String 0x1000": "Captured plain text body <img src=https://evil.example/track>"}
 				if x.previewFailure == "long-body" {
 					values["String 0x1000"] = strings.Repeat("α", maxPreviewBody)
+				}
+				if strings.HasPrefix(x.previewFailure, "body-") {
+					delete(values, "String 0x1000")
 				}
 				if value, ok := values[property]; ok {
 					props = append(props, map[string]string{"id": property, "value": value})
