@@ -1,6 +1,9 @@
 # Microsoft 365 subsystem redesign
 
-Status: isolated native-mail, encrypted-repository and first mail-workspace
+Status: experimental resource collection and restore build; see
+[m365-collection-test.md](m365-collection-test.md) for the implemented paths,
+consolidated test procedure and outstanding production integration. The earlier
+milestone descriptions below document the native-mail, encrypted-repository and mail-workspace
 milestones on upstream v0.85.0. No production server, agent, job, database migration
 or production UI is changed.
 The existing repository format is reused without modification.

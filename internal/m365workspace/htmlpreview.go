@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/max-zit/backupzit/internal/m365native"
 	"io"
 	"net/http"
 	"net/url"
@@ -30,7 +31,7 @@ func (w *Workspace) htmlPreview(out http.ResponseWriter, r *http.Request) {
 	index, e := strconv.Atoi(q.Get("item"))
 	got, decodeErr := hex.DecodeString(q.Get("ticket"))
 	want, _ := hex.DecodeString(w.previewTicket(snapshot, index))
-	if e != nil || decodeErr != nil || !fullID(snapshot) || index < 0 || index >= 20 || !hmac.Equal(got, want) {
+	if e != nil || decodeErr != nil || !fullID(snapshot) || index < 0 || index >= 100000 || !hmac.Equal(got, want) {
 		http.Error(out, "Invalid item preview ticket", http.StatusForbidden)
 		return
 	}
@@ -40,6 +41,13 @@ func (w *Workspace) htmlPreview(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	preview := sample.Manifest.Items[index].Preview
+	if w.opts.Collections {
+		preview, e = m365native.LoadCollectionPreview(r.Context(), w.opts.Repository, w.opts.KeyFile, snapshot, sample.Manifest.Items[index].ID)
+		if e != nil {
+			http.Error(out, "Preview integrity failure", 422)
+			return
+		}
+	}
 	if preview == nil || !preview.HTMLAvailable {
 		http.Error(out, "HTML was not captured for this message", http.StatusNotFound)
 		return

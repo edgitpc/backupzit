@@ -23,21 +23,22 @@ const maxPreviewBody = 128 << 10
 // distinguishable from false/empty values. A Graph body fallback is accepted
 // only after exact response item-ID and change-key checks against the native item.
 type MailPreview struct {
-	Subject        string     `json:"subject"`
-	SenderName     string     `json:"senderName,omitempty"`
-	SenderAddress  string     `json:"senderAddress,omitempty"`
-	To             string     `json:"to,omitempty"` // display recipients, not authoritative SMTP addresses
-	CC             string     `json:"cc,omitempty"`
-	Received       *time.Time `json:"received,omitempty"`
-	Sent           *time.Time `json:"sent,omitempty"`
-	Read           *bool      `json:"read,omitempty"`
-	HasAttachments *bool      `json:"hasAttachments,omitempty"`
-	Body           string     `json:"body,omitempty"`
-	BodyAvailable  bool       `json:"bodyAvailable"`
-	BodyTruncated  bool       `json:"bodyTruncated"`
-	HTML           string     `json:"html,omitempty"`
-	HTMLAvailable  bool       `json:"htmlAvailable,omitempty"`
-	HTMLTruncated  bool       `json:"htmlTruncated,omitempty"`
+	Details        map[string]string `json:"details,omitempty"`
+	Subject        string            `json:"subject"`
+	SenderName     string            `json:"senderName,omitempty"`
+	SenderAddress  string            `json:"senderAddress,omitempty"`
+	To             string            `json:"to,omitempty"` // display recipients, not authoritative SMTP addresses
+	CC             string            `json:"cc,omitempty"`
+	Received       *time.Time        `json:"received,omitempty"`
+	Sent           *time.Time        `json:"sent,omitempty"`
+	Read           *bool             `json:"read,omitempty"`
+	HasAttachments *bool             `json:"hasAttachments,omitempty"`
+	Body           string            `json:"body,omitempty"`
+	BodyAvailable  bool              `json:"bodyAvailable"`
+	BodyTruncated  bool              `json:"bodyTruncated"`
+	HTML           string            `json:"html,omitempty"`
+	HTMLAvailable  bool              `json:"htmlAvailable,omitempty"`
+	HTMLTruncated  bool              `json:"htmlTruncated,omitempty"`
 }
 
 var previewProperties = []string{
@@ -56,6 +57,16 @@ func validUPN(s string) bool {
 	return len(s) < 512 && strings.Contains(s, "@") && !strings.ContainsAny(s, "/\\\r\n\x00 ")
 }
 func validPreview(p *MailPreview) bool {
+	if p != nil {
+		if len(p.Details) > 30 {
+			return false
+		}
+		for k, v := range p.Details {
+			if len(k) > 256 || len(v) > 32768 || !utf8.ValidString(k) || !utf8.ValidString(v) {
+				return false
+			}
+		}
+	}
 	if p == nil || len(p.HTML) > maxPreviewHTML || !utf8.ValidString(p.HTML) || (!p.HTMLAvailable && (p.HTML != "" || p.HTMLTruncated)) || len(p.Body) > maxPreviewBody || (!p.BodyAvailable && (p.Body != "" || p.BodyTruncated)) {
 		return false
 	}

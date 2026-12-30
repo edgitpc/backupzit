@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 let catalog = null, point = null, selected = new Set(), opened = '', account = '', currentPlan = null, runID = '';
 let loading = false, busy = false, requestVersion = 0;
 let runLabels = new Map();
+let service = 'Mail', resourceFolder = '', currentPage = 0;
 const notice = text => { $('notice').textContent = text; };
 const stamp = value => value ? new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Not captured';
 const shortID = id => `${id.slice(0,12)}…`;
@@ -21,6 +22,7 @@ function accountKey(p){return `${p.tenant}/${p.mailbox}`;}
 function messageLabel(item){return item.preview?.subject || (item.preview ? '(No subject)' : `Message ${item.file} — preview not captured`);}
 async function refresh(){
  const data=await api('/api/catalog');catalog=data;$('scope').textContent=data.scope;
+ if(data.collections){$('capture-note').textContent='Committed resource captures. Each folder or drive has its own recovery points; a job with failed resources is reported as partial.';$('workspace-footer').textContent='Data is read from the encrypted archive. Downloads verify archived file digests. HTML can load remote images and styles; JavaScript stays disabled.';}
  $('destination').replaceChildren();
  if (!data.restoreEnabled){$('destination').append(new Option('Tenant restore disabled',''));notice('Browse mode. Tenant writes are disabled for this workspace.');}
  else {for(const d of data.destinations)$('destination').append(new Option(d,d));}
@@ -33,9 +35,13 @@ async function refresh(){
 }
 function renderAccount(){
  document.querySelectorAll('[data-account]').forEach(n=>n.classList.toggle('active',n.dataset.account===account));
- const points=catalog.points.filter(p=>p.available&&accountKey(p)===account);
+ const accountPoints=catalog.points.filter(p=>p.available&&accountKey(p)===account);
+ const services=[...new Set(accountPoints.map(p=>p.service||'Mail'))];if(!services.includes(service))service=services[0]||'Mail';
+ if(catalog.collections){$('services').replaceChildren();for(const name of services){const button=node('button',name,name===service?'service active':'service');button.onclick=()=>{service=name;++requestVersion;point=null;selected.clear();opened='';renderAccount();};$('services').append(button);}}
+ let points=accountPoints.filter(p=>(p.service||'Mail')===service);
+ if(catalog.collections){const folders=new Map();for(const p of points)if(!folders.has(p.folderId))folders.set(p.folderId,p.folder);if(!folders.has(resourceFolder))resourceFolder=folders.keys().next().value||'';const nav=$('folders');nav.replaceChildren();for(const [id,name]of folders){const button=node('button',name,id===resourceFolder?'active':'');button.onclick=()=>{resourceFolder=id;++requestVersion;point=null;selected.clear();opened='';renderAccount();};nav.append(button);}points=points.filter(p=>p.folderId===resourceFolder);}
  const previous=point?.snapshot||'';$('point').replaceChildren(new Option('Choose a captured restore point',''));
- for(const p of points)$('point').append(new Option(`${stamp(p.captured)} · ${p.folder} · ${p.items} messages · ${shortID(p.snapshot)}`,p.snapshot));
+ for(const p of points)$('point').append(new Option(`${stamp(p.captured)} · ${p.folder} · ${p.items} items · ${shortID(p.snapshot)}`,p.snapshot));
  const damaged=catalog.points.filter(p=>!p.available).length;
  if(damaged)notice(`${damaged} restore point(s) could not be verified and are unavailable. Inspect repository integrity.`);
  if(previous&&points.some(p=>p.snapshot===previous)){$('point').value=previous;}
@@ -56,12 +62,12 @@ function renderPoint(){
  const b=point?.manifest;
  $('point-time').textContent=b?stamp(b.capturedAt):(loading?'Verifying restore point…':'No restore point selected');
  $('point-id').textContent=point?`Snapshot ${point.snapshot}`:'';
- $('point-count').textContent=`${b?.items.length||0} messages`;
- $('folders').textContent=b?.folderName|| (b?'Captured mail folder':'Select a restore point');
- $('folder-title').textContent=b?.folderName||'Mail';
- $('search-scope').textContent=!b?'Scope: choose a captured restore point.':b.version>=2?'Scope: captured messages in this point and folder. Body search covers stored plain text; some bodies may be missing or truncated.':'Scope: selected capture only. This older sample has no readable catalog; subject/body search is unavailable.';
+ const unit=catalog?.collections?'items':'messages';$('point-count').textContent=`${b?.items.length||0} ${unit}`;if(catalog?.collections){$('item-column').textContent='Item';$('date-column').textContent=service==='Mail'?'Received':'Captured';}
+ if(!catalog?.collections)$('folders').textContent=b?.folderName|| (b?'Captured mail folder':'Select a restore point');
+ $('folder-title').textContent=b?.folderName||(catalog?.collections?service:'Mail');
+ $('search-scope').textContent=catalog?.collections?'Search covers captured subject, sender and recipients in this folder. Bodies load when an item is opened.':!b?'Scope: choose a captured restore point.':b.version>=2?'Scope: captured messages in this point and folder. Body search covers stored plain text; some bodies may be missing or truncated.':'Scope: selected capture only. This older sample has no readable catalog; subject/body search is unavailable.';
  $('search').disabled=!b||b.version<2;$('attachments').disabled=!b||b.version<2;
- $('search').value='';$('attachments').checked=false;renderRows();showPreview(null);basket();
+ $('search').value='';$('attachments').checked=false;currentPage=0;renderRows();showPreview(null);basket();
 }
 function matching(){
  const q=$('search').value.toLocaleLowerCase().trim();const attach=$('attachments').checked;
@@ -74,19 +80,21 @@ function matching(){
 function renderRows(){
  const items=matching();$('rows').replaceChildren();$('results').textContent=`${items.length} shown`;
  if(!items.length){const tr=node('tr'),td=node('td',loading?'Verifying captured data…':point?'No matching captured messages.':'Select a restore point.','empty');td.colSpan=3;tr.append(td);$('rows').append(tr);}
- for(const item of items){
+ const pageSize=100;currentPage=Math.min(currentPage,Math.max(0,Math.ceil(items.length/pageSize)-1));
+ for(const item of items.slice(currentPage*pageSize,(currentPage+1)*pageSize)){
   const tr=node('tr');tr.classList.toggle('selected',item.id===opened);
   const check=node('input');check.type='checkbox';check.checked=selected.has(item.id);check.setAttribute('aria-label',`Select ${messageLabel(item)}`);
   check.onchange=()=>{check.checked?selected.add(item.id):selected.delete(item.id);basket();};
   const first=node('td');first.append(check);
   const content=node('td'),button=node('button',undefined,'message-open');button.type='button';
   button.append(node(item.preview?.read===false?'strong':'span',messageLabel(item)));
-  button.append(node('span',item.preview?[item.preview.senderName,item.preview.senderAddress].filter(Boolean).join(' · ')||'Sender not captured':'Native payload available','sender'));
+  button.append(node('span',catalog?.collections&&service!=='Mail'?`${item.bytes||0} archived bytes`:item.preview?[item.preview.senderName,item.preview.senderAddress].filter(Boolean).join(' · ')||'Sender not captured':'Native payload available','sender'));
   if(item.preview?.hasAttachments)button.append(node('span','Has attachments · names not captured','sender'));
-  button.onclick=()=>{opened=item.id;renderRows();showPreview(item);};content.append(button);
-  const date=node('td',item.preview?.received?stamp(item.preview.received):'Not captured','date');
+  button.onclick=async()=>{opened=item.id;renderRows();showPreview(item);if(catalog.collections){const ref=point.snapshot;try{const data=await api(`/api/item?snapshot=${encodeURIComponent(ref)}&item=${encodeURIComponent(item.id)}`);if(point?.snapshot!==ref||opened!==item.id)return;item.preview=data.preview;item.attachments=data.attachments;item.downloadable=data.downloadable;point.htmlPreviews ||= {};point.htmlPreviews[item.id]=data.htmlURL;showPreview(item);}catch(e){notice(e.message);}}};content.append(button);
+  const date=node('td',catalog?.collections&&service!=='Mail'?stamp(point.manifest.capturedAt):item.preview?.received?stamp(item.preview.received):'Not captured','date');
   tr.append(first,content,date);$('rows').append(tr);
  }
+ $('pager').replaceChildren();if(items.length>pageSize){const back=node('button','Previous','secondary'),next=node('button','Next','secondary');back.disabled=currentPage===0;next.disabled=(currentPage+1)*pageSize>=items.length;back.onclick=()=>{currentPage--;renderRows();};next.onclick=()=>{currentPage++;renderRows();};$('pager').append(back,node('span',` Page ${currentPage+1} of ${Math.ceil(items.length/pageSize)} `),next);}
  const all=$('select-all');all.disabled=!items.length;all.checked=!!items.length&&items.every(i=>selected.has(i.id));all.indeterminate=items.some(i=>selected.has(i.id))&&!all.checked;
 }
 function showPreview(item){
@@ -96,8 +104,8 @@ function showPreview(item){
  if(!p){pane.append(node('p','This capture contains the native restore payload, but no readable preview. Capture a readable sample to enable message browsing.','muted'));return;}
  const dl=node('dl');
  for(const [k,v]of [['From',[p.senderName,p.senderAddress].filter(Boolean).join(' · ')||'Not captured'],['To',p.to||'Not captured'],['Cc',p.cc||'Not captured'],['Received',stamp(p.received)],['Sent',stamp(p.sent)],['State',p.read===undefined?'Not captured':p.read?'Read':'Unread']])dl.append(node('dt',k),node('dd',v));
- pane.append(dl);
- if(p.hasAttachments)pane.append(node('p','Attachments are included in the native restore payload. Listing and downloading individual attachments is not available yet.','muted'));
+ if(catalog?.collections&&point?.manifest.service!=='Mail')dl.replaceChildren();for(const [key,value]of Object.entries(p.details||{}))dl.append(node('dt',key),node('dd',value));pane.append(dl);
+ if(catalog?.collections){const download=(label,index)=>{const a=node('a',label);const q=new URLSearchParams({snapshot:point.snapshot,item:item.id});if(index!==undefined)q.set('attachment',String(index));a.href='/api/download?'+q;a.download='';pane.append(a);pane.append(node('br'));};if(item.downloadable)download('Download captured file');for(const [index,a]of (item.attachments||[]).entries()){if(a.data)download(`${a.name} (${a.data.size||0} bytes)`,index);else pane.append(node('p',`${a.name}: ${a.kind}; included in native restore, separate download unavailable`,'muted'));}}else if(p.hasAttachments)pane.append(node('p','Attachments are included in the native restore payload. Listing and downloading individual attachments is not available yet.','muted'));
  const body=node('div',undefined,'message-body');
  const showText=()=>{body.replaceChildren(node('pre',p.bodyAvailable?(p.body||'(Empty plain-text body)'):'Plain-text body not available in this capture.','body-text'));if(p.bodyTruncated)body.append(node('p','Text preview truncated at the lab size limit.','muted'));};
  const htmlURL=point?.htmlPreviews?.[item.id];
@@ -109,14 +117,14 @@ function showPreview(item){
  pane.append(body);
 }
 function basket(){
- $('selected-count').textContent=`${selected.size} message${selected.size===1?'':'s'} selected`;
+ $('selected-count').textContent=`${selected.size} ${catalog?.collections?'item':'message'}${selected.size===1?'':'s'} selected`;
  $('clear').disabled=!selected.size||busy;$('review').disabled=!selected.size||busy||!catalog?.restoreEnabled||!point;
  const matches=matching();$('select-all').checked=!!matches.length&&matches.every(i=>selected.has(i.id));$('select-all').indeterminate=matches.some(i=>selected.has(i.id))&&!$('select-all').checked;
 }
 $('login-form').onsubmit=async e=>{e.preventDefault();try{await api('/login',{token:$('token').value});$('token').value='';$('login-error').textContent='';await refresh();$('login').hidden=true;$('app').hidden=false;}catch(e){$('login-error').textContent=e.message;}};
 $('refresh').onclick=()=>refresh().catch(e=>notice(e.message));
 $('point').onchange=()=>loadPoint($('point').value);
-for(const id of ['search','attachments','sort'])$(id).addEventListener('input',()=>{renderRows();basket();});
+for(const id of ['search','attachments','sort'])$(id).addEventListener('input',()=>{currentPage=0;renderRows();basket();});
 $('clear').onclick=()=>{selected.clear();renderRows();basket();};
 $('select-all').onchange=()=>{const value=$('select-all').checked;for(const it of matching())value?selected.add(it.id):selected.delete(it.id);renderRows();basket();};
 $('review').onclick=async()=>{
@@ -138,7 +146,7 @@ async function pollRun(){
  try{
   const run=await api(`/api/run?id=${encodeURIComponent(runID)}`);
   $('run-state').textContent=run.status;$('cancel-run').disabled=run.status!=='running';
-  $('run-summary').textContent=`Selected ${run.selected} · Acknowledged ${run.acknowledged} · Independently verified ${run.verified}`;
+  $('run-summary').textContent=`Selected ${run.selected} · Acknowledged ${run.acknowledged} · ${catalog?.collections?'File hashes verified':'Independently verified'} ${run.verified}${catalog?.collections?` · Attachment hashes verified ${run.verifiedAttachments||0}`:''}`;
   $('run-folder').textContent=run.folderName?`Destination: ${run.destination} / ${run.folderName}`:`Destination: ${run.destination}`;
   $('run-error').textContent=run.error||'';
   $('run-items').replaceChildren();for(const result of run.items){$('run-items').append(node('li',`${runLabels.get(result.id)||result.id}: ${result.status}`));}

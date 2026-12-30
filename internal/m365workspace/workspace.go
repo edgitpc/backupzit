@@ -30,6 +30,7 @@ var assets embed.FS
 type RestoreFunc func(context.Context, string, []string, string, string, func(m365native.RestoreProgress)) (m365native.RestoreResult, error)
 type Options struct {
 	Repository, KeyFile string
+	Collections         bool // opt-in resource engine; legacy sample mode remains unchanged
 	// Origin must be the exact loopback listener origin, e.g. http://127.0.0.1:8787.
 	Origin, LoginToken string
 	Tenant             string
@@ -67,18 +68,19 @@ type itemOutcome struct {
 	ImportedID string `json:"importedId,omitempty"`
 }
 type restoreRun struct {
-	ID           string        `json:"id"`
-	Snapshot     string        `json:"snapshot"`
-	Destination  string        `json:"destination"`
-	Status       string        `json:"status"`
-	Selected     int           `json:"selected"`
-	Acknowledged int           `json:"acknowledged"`
-	Verified     int           `json:"verified"` // independent verification is not implemented
-	FolderName   string        `json:"folderName,omitempty"`
-	Journal      string        `json:"journal"`
-	Error        string        `json:"error,omitempty"`
-	Items        []itemOutcome `json:"items"`
-	cancel       context.CancelFunc
+	ID                  string        `json:"id"`
+	Snapshot            string        `json:"snapshot"`
+	Destination         string        `json:"destination"`
+	Status              string        `json:"status"`
+	Selected            int           `json:"selected"`
+	Acknowledged        int           `json:"acknowledged"`
+	VerifiedAttachments int           `json:"verifiedAttachments"`
+	Verified            int           `json:"verified"` // file hashes only; native mailbox fidelity remains separate
+	FolderName          string        `json:"folderName,omitempty"`
+	Journal             string        `json:"journal"`
+	Error               string        `json:"error,omitempty"`
+	Items               []itemOutcome `json:"items"`
+	cancel              context.CancelFunc
 }
 
 func secret() (string, error) {
@@ -195,6 +197,10 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/api/catalog":
 		w.catalog(out, r)
+	case r.Method == "GET" && r.URL.Path == "/api/download":
+		w.collectionDownload(out, r)
+	case r.Method == "GET" && r.URL.Path == "/api/item":
+		w.collectionItem(out, r)
 	case r.Method == "GET" && r.URL.Path == "/api/point":
 		sample, e := w.load(r.Context(), r.URL.Query().Get("id"))
 		if e != nil {
@@ -263,11 +269,15 @@ func (w *Workspace) load(ctx context.Context, id string) (*m365native.Repository
 	if !fullID(id) {
 		return nil, errors.New("select a full snapshot ID")
 	}
+	if w.opts.Collections {
+		return w.loadCollection(ctx, id)
+	}
 	return m365native.LoadRepositorySample(ctx, w.opts.Repository, w.opts.KeyFile, id)
 }
 
 type catalogPoint struct {
 	ID        string    `json:"snapshot"`
+	Service   string    `json:"service"`
 	Captured  time.Time `json:"captured"`
 	Tenant    string    `json:"tenant"`
 	Mailbox   string    `json:"mailbox"`
@@ -280,6 +290,10 @@ type catalogPoint struct {
 }
 
 func (w *Workspace) catalog(out http.ResponseWriter, r *http.Request) {
+	if w.opts.Collections {
+		w.collectionCatalog(out, r)
+		return
+	}
 	points, e := m365native.ListRepositorySnapshots(r.Context(), w.opts.Repository, w.opts.KeyFile)
 	if e != nil {
 		http.Error(out, "Cannot read the dedicated test repository", http.StatusUnprocessableEntity)
@@ -336,7 +350,11 @@ func (w *Workspace) plan(out http.ResponseWriter, r *http.Request) {
 		http.Error(out, "Restore point belongs to another tenant", http.StatusForbidden)
 		return
 	}
-	if len(body.Items) == 0 || len(body.Items) > m365native.MaxSample {
+	selectionLimit := m365native.MaxSample
+	if w.opts.Collections {
+		selectionLimit = m365native.MaxCollectionRestore
+	}
+	if len(body.Items) == 0 || len(body.Items) > selectionLimit {
 		http.Error(out, "Select captured messages", http.StatusBadRequest)
 		return
 	}
@@ -347,6 +365,17 @@ func (w *Workspace) plan(out http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seen[id] = true
+	}
+	if w.opts.Collections {
+		_, count, err := m365native.PlanCollectionRestore(r.Context(), w.opts.Repository, w.opts.KeyFile, body.Snapshot, body.Items)
+		if err != nil {
+			http.Error(out, "Selected resource data failed validation", 422)
+			return
+		}
+		if count != len(body.Items) {
+			http.Error(out, "Select individual items; folder selection must explicitly include descendants", 400)
+			return
+		}
 	}
 	id, e := secret()
 	if e != nil {
@@ -399,7 +428,7 @@ func (w *Workspace) restore(out http.ResponseWriter, r *http.Request) {
 	p.Used = true
 	w.active = true
 	w.runs[id] = run
-	ctx, cancel := context.WithTimeout(w.ctx, 15*time.Minute)
+	ctx, cancel := context.WithTimeout(w.ctx, 24*time.Hour)
 	run.cancel = cancel
 	w.wg.Add(1)
 	go w.execute(ctx, p, run)
@@ -422,6 +451,15 @@ func (w *Workspace) execute(ctx context.Context, p *restorePlan, run *restoreRun
 			switch ev.Phase {
 			case "importing":
 				it.Status = "submitted"
+			case "attachments-verified":
+				if ev.VerifiedAttachments > 0 {
+					run.VerifiedAttachments += ev.VerifiedAttachments
+				}
+			case "verified-file":
+				if it.Status != "verified" {
+					run.Verified++
+				}
+				it.Status = "verified"
 			case "imported":
 				if it.Status != "acknowledged" {
 					run.Acknowledged++

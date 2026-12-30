@@ -17,7 +17,7 @@ import (
 	"github.com/max-zit/backupzit/internal/m365workspace"
 )
 
-func runPortal(ctx context.Context, out io.Writer, dir, keyFile, address string, allow bool, destinations, journals string) error {
+func runPortal(ctx context.Context, out io.Writer, dir, keyFile, address string, allow bool, destinations, journals string, collections ...bool) error {
 	if dir == "" || keyFile == "" {
 		return errors.New("portal requires --repo and --key-file")
 	}
@@ -32,14 +32,15 @@ func runPortal(ctx context.Context, out io.Writer, dir, keyFile, address string,
 	if _, e = rand.Read(token[:]); e != nil {
 		return e
 	}
-	opts := m365workspace.Options{Repository: dir, KeyFile: keyFile, Origin: "http://" + address, LoginToken: hex.EncodeToString(token[:])}
+	collectionMode := len(collections) > 0 && collections[0]
+	opts := m365workspace.Options{Collections: collectionMode, Repository: dir, KeyFile: keyFile, Origin: "http://" + address, LoginToken: hex.EncodeToString(token[:])}
 	if allow {
 		if destinations == "" || journals == "" {
 			return errors.New("--allow-restore requires --destinations and --journal-dir")
 		}
 		for _, s := range strings.Split(destinations, ",") {
 			s = strings.TrimSpace(s)
-			if !strings.Contains(s, "@") || strings.ContainsAny(s, "/\\\n\r\x00 ") {
+			if (!strings.Contains(s, "@") && !(collectionMode && strings.HasPrefix(s, "drive:"))) || strings.ContainsAny(s, "/\\\n\r\x00 ") {
 				return errors.New("invalid destination allowlist")
 			}
 			opts.Destinations = append(opts.Destinations, s)
@@ -56,6 +57,10 @@ func runPortal(ctx context.Context, out io.Writer, dir, keyFile, address string,
 		opts.Tenant = client.Tenant()
 		opts.JournalDirectory = journals
 		opts.Restore = func(ctx context.Context, snapshot string, ids []string, destination, journal string, progress func(m365native.RestoreProgress)) (m365native.RestoreResult, error) {
+			if collectionMode {
+				v, e := client.RestoreCollection(ctx, dir, keyFile, snapshot, ids, destination, journal, progress)
+				return m365native.RestoreResult{Destination: v.Destination, Restored: v.Acknowledged, Journal: v.Journal, Folder: m365native.Folder{Name: v.Folder}}, e
+			}
 			return client.RestoreRepositorySelection(ctx, dir, keyFile, snapshot, ids, destination, journal, progress)
 		}
 	}

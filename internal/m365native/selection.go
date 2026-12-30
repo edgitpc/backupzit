@@ -9,10 +9,11 @@ import (
 // RestoreProgress reports durable journal phases. "imported" means Microsoft
 // acknowledged the import, not independent fidelity verification.
 type RestoreProgress struct {
-	Phase      string `json:"phase"`
-	SourceID   string `json:"sourceId,omitempty"`
-	ImportedID string `json:"importedId,omitempty"`
-	FolderName string `json:"folderName,omitempty"`
+	Phase               string `json:"phase"`
+	VerifiedAttachments int    `json:"verifiedAttachments,omitempty"`
+	SourceID            string `json:"sourceId,omitempty"`
+	ImportedID          string `json:"importedId,omitempty"`
+	FolderName          string `json:"folderName,omitempty"`
 }
 
 // RestoreRepositorySelection validates the complete pinned snapshot, then

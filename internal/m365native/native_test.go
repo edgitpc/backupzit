@@ -314,8 +314,12 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&b)
 			var list []ExportedItem
-			for i, id := range b.IDs {
-				list = append(list, ExportedItem{ItemID: id, ChangeKey: fmt.Sprint("ck", i+1), Data: base64.StdEncoding.EncodeToString(x.payloads[id])})
+			for _, id := range b.IDs {
+				key := "ck1"
+				if id == "item2" {
+					key = "ck2"
+				}
+				list = append(list, ExportedItem{ItemID: id, ChangeKey: key, Data: base64.StdEncoding.EncodeToString(x.payloads[id])})
 			}
 			switch x.exportFailure {
 			case "missing":

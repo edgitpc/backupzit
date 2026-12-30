@@ -1,5 +1,5 @@
 // A deliberately separate lab executable. It never connects to the BackupZit
-// console/database or schedules jobs. Repository commands accept only the new
+// console/database. Its explicit collect --every loop is isolated. Repository commands accept only the new
 // dedicated encrypted lab repositories created by repo-init.
 package main
 
@@ -29,6 +29,9 @@ func run(args []string, out io.Writer) error {
 		return usage(out)
 	}
 	command := args[0]
+	if command == "collect" || strings.HasPrefix(command, "collection-") {
+		return runCollections(args, out)
+	}
 	f := flag.NewFlagSet(command, flag.ContinueOnError)
 	f.SetOutput(out)
 	user := f.String("user", "", "source user principal name (discover)")
@@ -39,6 +42,7 @@ func run(args []string, out io.Writer) error {
 	keyFile := f.String("key-file", "", "private repository key file, outside repository")
 	snapshot := f.String("snapshot", "", "full snapshot ID (latest for review only)")
 	listen := f.String("listen", "127.0.0.1:8787", "workspace loopback listener")
+	collections := f.Bool("collections", false, "browse committed multi-service resource snapshots")
 	allowRestore := f.Bool("allow-restore", false, "enable reviewed tenant restores in the isolated workspace")
 	destinations := f.String("destinations", "", "comma-separated destination UPN allowlist (portal)")
 	journalDir := f.String("journal-dir", "", "private journal directory (portal)")
@@ -60,7 +64,7 @@ func run(args []string, out io.Writer) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 	if command == "portal" {
-		return runPortal(ctx, out, *repository, *keyFile, *listen, *allowRestore, *destinations, *journalDir)
+		return runPortal(ctx, out, *repository, *keyFile, *listen, *allowRestore, *destinations, *journalDir, *collections)
 	}
 	ctx, timeout := context.WithTimeout(ctx, 15*time.Minute)
 	defer timeout()
@@ -172,7 +176,14 @@ func run(args []string, out io.Writer) error {
 	return nil
 }
 func usage(w io.Writer) error {
-	_, e := fmt.Fprintln(w, `BackupZit native Microsoft 365 mail lab (experimental)
+	_, e := fmt.Fprintln(w, `BackupZit native Microsoft 365 lab (experimental)
+
+  collect --job /private/job.json --repo /test-repo --key-file /private/key [--every 15m]
+  collection-list --repo /test-repo --key-file /private/key
+  collection-verify --repo /test-repo --key-file /private/key --snapshot FULL-ID
+  collection-plan --repo /test-repo --key-file /private/key --snapshot FULL-ID --items ID,ID --destination user@example.com
+  collection-restore (same selection) --journal NEW --confirm-tenant GUID --apply
+  portal --collections --repo /test-repo --key-file /private/key [restore flags]
 
   discover --user user@example.com
   folders  --mailbox 'MBX:...'

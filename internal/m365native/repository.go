@@ -384,6 +384,9 @@ func ListRepositorySnapshots(ctx context.Context, dir, keyFile string) ([]Native
 	}
 	out := make([]NativeSnapshot, 0, len(sns))
 	for _, sn := range sns {
+		if slices.Contains(sn.Tags, collectionTag) || slices.Contains(sn.Tags, collectionWorkingTag) {
+			continue
+		}
 		if !slices.Contains(sn.Tags, nativeSnapshotTag) {
 			return nil, errors.New("dedicated test repository contains a foreign snapshot")
 		}

@@ -19,6 +19,7 @@ import (
 // A lab bundle is deliberately separate from a BackupZit repository. Opaque
 // export bytes are not converted to/from EML or interpreted as messages.
 type Bundle struct {
+	Service       string       `json:"service,omitempty"`
 	Version       int          `json:"version"`
 	Tenant        string       `json:"tenant"`
 	Application   string       `json:"application"`
