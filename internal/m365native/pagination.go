@@ -9,6 +9,7 @@ import (
 // Native Graph endpoints may return both slash keys and OData quoted keys,
 // with different (equivalent) percent escaping. Compare decoded resource IDs,
 // not URL text, while leaving the actual continuation path/query untouched.
+// API labels are case-insensitive; mailbox and folder IDs stay case-sensitive.
 type collectionID struct{ mailbox, folder, kind string }
 
 func nativeCollection(path string) (collectionID, error) {
@@ -24,18 +25,18 @@ func nativeCollection(path string) (collectionID, error) {
 		}
 		parts[i] = p
 	}
-	if parts[0] != "admin" || parts[1] != "exchange" {
+	if !strings.EqualFold(parts[0], "admin") || !strings.EqualFold(parts[1], "exchange") {
 		return collectionID{}, bad
 	}
 	mailbox, i, ok := nativeKey(parts, 2, "mailboxes")
 	if !ok {
 		return collectionID{}, bad
 	}
-	if i == len(parts)-1 && parts[i] == "folders" {
+	if i == len(parts)-1 && strings.EqualFold(parts[i], "folders") {
 		return collectionID{mailbox: mailbox, kind: "folders"}, nil
 	}
 	folder, i, ok := nativeKey(parts, i, "folders")
-	if !ok || i != len(parts)-1 || parts[i] != "items" {
+	if !ok || i != len(parts)-1 || !strings.EqualFold(parts[i], "items") {
 		return collectionID{}, bad
 	}
 	return collectionID{mailbox: mailbox, folder: folder, kind: "items"}, nil
@@ -48,14 +49,14 @@ func nativeKey(parts []string, i int, name string) (string, int, bool) {
 		return "", i, false
 	}
 	key, next := "", i+1
-	if parts[i] == name {
+	if strings.EqualFold(parts[i], name) {
 		if next >= len(parts) {
 			return "", i, false
 		}
 		key = parts[next]
 		next++
-	} else if strings.HasPrefix(parts[i], name+"('") && strings.HasSuffix(parts[i], "')") {
-		literal := strings.TrimSuffix(strings.TrimPrefix(parts[i], name+"('"), "')")
+	} else if label, literal, ok := strings.Cut(parts[i], "('"); ok && strings.EqualFold(label, name) && strings.HasSuffix(literal, "')") {
+		literal = strings.TrimSuffix(literal, "')")
 		key = strings.ReplaceAll(literal, "''", "'")
 		if strings.ReplaceAll(key, "'", "''") != literal {
 			return "", i, false

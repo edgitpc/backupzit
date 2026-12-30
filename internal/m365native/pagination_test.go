@@ -122,3 +122,42 @@ func TestNativePaginationDiagnosticRedactsValues(t *testing.T) {
 		t.Fatalf("unsafe/missing diagnostic: %v", err)
 	}
 }
+
+func TestNativePaginationMixedCaseLabels(t *testing.T) {
+	const graph = "https://graph.microsoft.com/v1.0"
+	const mailbox = "MBX:CaseSensitive@tenant"
+	for _, tc := range []struct{ current, next string }{
+		{"/admin/exchange/mailboxes/" + mailbox + "/folders", "/admin/Exchange/Mailboxes/" + mailbox + "/folders"},
+		{"/admin/exchange/mailboxes/" + mailbox + "/folders", "/ADMIN/Exchange/Mailboxes('" + mailbox + "')/Folders"},
+		{"/admin/exchange/mailboxes/" + mailbox + "/folders/CaseSensitiveFolder/items", "/admin/Exchange/Mailboxes('" + mailbox + "')/Folders('CaseSensitiveFolder')/Items"},
+	} {
+		want := collectionForTest(t, tc.current)
+		next := graph + tc.next + "?%24skiptoken=opaque%2B%2F"
+		got, err := nextCollectionPath(graph, tc.current, next, want)
+		if err != nil {
+			t.Fatalf("mixed-case API labels rejected: %v", err)
+		}
+		if got != tc.next+"?%24skiptoken=opaque%2B%2F" {
+			t.Fatalf("continuation URL was rewritten: %s", got)
+		}
+		changedMailbox := strings.Replace(next, "CaseSensitive@tenant", "casesensitive@tenant", 1)
+		if _, err := nextCollectionPath(graph, tc.current, changedMailbox, want); err == nil {
+			t.Fatal("mailbox ID became case-insensitive")
+		}
+		if strings.Contains(tc.next, "CaseSensitiveFolder") {
+			changedFolder := strings.Replace(next, "CaseSensitiveFolder", "casesensitivefolder", 1)
+			if _, err := nextCollectionPath(graph, tc.current, changedFolder, want); err == nil {
+				t.Fatal("folder ID became case-insensitive")
+			}
+		}
+	}
+}
+
+func TestNativeFolderPagingTenantLabelCasing(t *testing.T) {
+	x := newFakeExchange(t)
+	x.next = x.server.URL + "/v1.0/admin/Exchange/Mailboxes/" + sourceBox + "/folders?%24skip=1"
+	folders, err := x.client.Folders(context.Background(), sourceBox)
+	if err != nil || len(folders) != 2 {
+		t.Fatalf("tenant continuation URL: %v %v", folders, err)
+	}
+}

@@ -152,8 +152,8 @@ The sample is bounded to 20 items, 128 MiB response/total decoded payload, and
 10,000 folders with a 1,000-page traversal bound. Pagination outside the selected
 mailbox, untrusted import hosts, redirects, expired import sessions, changed
 source items, missing exports and corrupt local bytes are rejected. Continuation
-links accept equivalent URL escaping and slash/OData quoted keys, while matching
-the exact mailbox and folder collection and preserving the opaque query. A rejected
+links accept equivalent URL escaping, API-label casing and slash/OData quoted keys, while matching
+the exact case-sensitive mailbox and folder IDs and preserving the opaque query. A rejected
 URL reports only its redacted structure, without resource IDs or query values. Larger
 items and production-scale checkpointing are later milestones.
 
