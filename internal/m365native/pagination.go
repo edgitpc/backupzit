@@ -1,0 +1,118 @@
+package m365native
+
+import (
+	"errors"
+	"net/url"
+	"strings"
+)
+
+// Native Graph endpoints may return both slash keys and OData quoted keys,
+// with different (equivalent) percent escaping. Compare decoded resource IDs,
+// not URL text, while leaving the actual continuation path/query untouched.
+type collectionID struct{ mailbox, folder, kind string }
+
+func nativeCollection(path string) (collectionID, error) {
+	bad := errors.New("unsupported native mailbox collection path")
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(parts) < 4 {
+		return collectionID{}, bad
+	}
+	for i := range parts {
+		p, e := url.PathUnescape(parts[i])
+		if e != nil || strings.ContainsAny(p, "\r\n\x00\\") {
+			return collectionID{}, bad
+		}
+		parts[i] = p
+	}
+	if parts[0] != "admin" || parts[1] != "exchange" {
+		return collectionID{}, bad
+	}
+	mailbox, i, ok := nativeKey(parts, 2, "mailboxes")
+	if !ok {
+		return collectionID{}, bad
+	}
+	if i == len(parts)-1 && parts[i] == "folders" {
+		return collectionID{mailbox: mailbox, kind: "folders"}, nil
+	}
+	folder, i, ok := nativeKey(parts, i, "folders")
+	if !ok || i != len(parts)-1 || parts[i] != "items" {
+		return collectionID{}, bad
+	}
+	return collectionID{mailbox: mailbox, folder: folder, kind: "items"}, nil
+}
+
+// parts were split BEFORE unescaping, so an encoded slash in a folder ID
+// remains part of that ID. Quoted OData keys escape an apostrophe by doubling it.
+func nativeKey(parts []string, i int, name string) (string, int, bool) {
+	if i >= len(parts) {
+		return "", i, false
+	}
+	key, next := "", i+1
+	if parts[i] == name {
+		if next >= len(parts) {
+			return "", i, false
+		}
+		key = parts[next]
+		next++
+	} else if strings.HasPrefix(parts[i], name+"('") && strings.HasSuffix(parts[i], "')") {
+		literal := strings.TrimSuffix(strings.TrimPrefix(parts[i], name+"('"), "')")
+		key = strings.ReplaceAll(literal, "''", "'")
+		if strings.ReplaceAll(key, "'", "''") != literal {
+			return "", i, false
+		}
+	} else {
+		return "", i, false
+	}
+	return key, next, key != "" && key != "." && key != ".."
+}
+
+func effectivePort(u *url.URL) string {
+	if u.Port() != "" {
+		return u.Port()
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	if u.Scheme == "http" {
+		return "80"
+	}
+	return ""
+}
+
+// nextCollectionPath validates the origin, API version and EXACT mailbox and
+// folder collection. It never follows a redirect or copies a bearer credential
+// to the host in an unchecked nextLink. The caller still sends via c.graph.
+func nextCollectionPath(graph, current, next string, want collectionID) (string, error) {
+	refuse := func(reason string) (string, error) { return "", errors.New("refused Microsoft pagination: " + reason) }
+	base, e := url.Parse(graph)
+	if e != nil {
+		return refuse("invalid configured Graph endpoint")
+	}
+	from, e := url.Parse(graph + current)
+	if e != nil {
+		return refuse("invalid current collection")
+	}
+	ref, e := url.Parse(next)
+	if e != nil {
+		return refuse("invalid continuation URL")
+	}
+	u := from.ResolveReference(ref)
+	if u.User != nil || u.Fragment != "" || u.Scheme != base.Scheme || !strings.EqualFold(u.Hostname(), base.Hostname()) || effectivePort(u) != effectivePort(base) {
+		return refuse("different origin or URL authority")
+	}
+	if !strings.HasPrefix(u.EscapedPath(), base.EscapedPath()+"/") {
+		return refuse("different API root")
+	}
+	path := strings.TrimPrefix(u.EscapedPath(), base.EscapedPath())
+	actual, e := nativeCollection(path)
+	if e != nil {
+		return refuse("unsupported mailbox collection URL form")
+	}
+	if actual != want {
+		return refuse("different mailbox, folder or collection")
+	}
+	if u.RawQuery != "" {
+		path += "?" + u.RawQuery
+	}
+	return path, nil
+}

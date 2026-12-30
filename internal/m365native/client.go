@@ -182,7 +182,15 @@ type Item struct {
 
 // readCollection follows only same-mailbox next links. It never trusts a host,
 // an arbitrary Graph path or an endless next-link cycle from a response.
-func readCollection[T any](ctx context.Context, c *Client, path, mailboxRoot string, limit int) ([]T, error) {
+func readCollection[T any](ctx context.Context, c *Client, path string, limit int) ([]T, error) {
+	initial, err := url.Parse(path)
+	if err != nil {
+		return nil, errors.New("invalid initial mailbox collection")
+	}
+	want, err := nativeCollection(initial.EscapedPath())
+	if err != nil {
+		return nil, err
+	}
 	var all []T
 	seen := map[string]bool{}
 	for path != "" {
@@ -201,17 +209,12 @@ func readCollection[T any](ctx context.Context, c *Client, path, mailboxRoot str
 		if len(all) >= limit {
 			return all[:limit], nil
 		}
-		path = ""
-		if page.Next != "" {
-			base, _ := url.Parse(c.graph)
-			u, e := url.Parse(page.Next)
-			if e != nil || u.User != nil || u.Fragment != "" || u.Scheme != base.Scheme || u.Host != base.Host || !strings.HasPrefix(u.EscapedPath(), base.EscapedPath()+mailboxRoot+"/folders") {
-				return nil, errors.New("refused Microsoft pagination outside the selected mailbox")
-			}
-			path = strings.TrimPrefix(u.EscapedPath(), base.EscapedPath())
-			if u.RawQuery != "" {
-				path += "?" + u.RawQuery
-			}
+		if page.Next == "" {
+			break
+		}
+		path, err = nextCollectionPath(c.graph, path, page.Next, want)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return all, nil
@@ -221,7 +224,7 @@ func (c *Client) Folders(ctx context.Context, mailbox string) ([]Folder, error) 
 	if e != nil {
 		return nil, e
 	}
-	folders, err := readCollection[Folder](ctx, c, p+"/folders", p, 10001)
+	folders, err := readCollection[Folder](ctx, c, p+"/folders", 10001)
 	if err == nil && len(folders) > 10000 {
 		return nil, errors.New("mailbox exceeds lab folder limit")
 	}
@@ -235,7 +238,7 @@ func (c *Client) Items(ctx context.Context, mailbox, folder string, limit int) (
 	if e != nil {
 		return nil, e
 	}
-	return readCollection[Item](ctx, c, p+"/folders/"+url.PathEscape(folder)+"/items?$top="+strconv.Itoa(limit), p, limit)
+	return readCollection[Item](ctx, c, p+"/folders/"+url.PathEscape(folder)+"/items?$top="+strconv.Itoa(limit), limit)
 }
 
 type ExportedItem struct {

@@ -151,7 +151,9 @@ this procedure is completed.
 The sample is bounded to 20 items, 128 MiB response/total decoded payload, and
 10,000 folders with a 1,000-page traversal bound. Pagination outside the selected
 mailbox, untrusted import hosts, redirects, expired import sessions, changed
-source items, missing exports and corrupt local bytes are rejected. Larger
+source items, missing exports and corrupt local bytes are rejected. Continuation
+links accept equivalent URL escaping and slash/OData quoted keys, while matching
+the exact mailbox and folder collection and preserving the opaque query. Larger
 items and production-scale checkpointing are later milestones.
 
 Cleanup is manual: remove only the explicitly named lab restore folder after
