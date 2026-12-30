@@ -38,6 +38,7 @@ type fakeExchange struct {
 	importAddress                      string
 	expire                             bool
 	exportFailure                      string
+	previewFailure                     string
 	failImport                         bool
 	throttle                           bool
 	imported                           [][]byte
@@ -152,6 +153,34 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 				next = ""
 			}
 			j(200, map[string]any{"value": []Folder{{ID: "source-folder", Name: "Test messages", Type: "IPF.Note", Count: 2}}, "@odata.nextLink": next})
+
+		case r.Method == "GET" && strings.Contains(p, "/items/"):
+			id := p[strings.LastIndex(p, "/")+1:]
+			ck := "ck1"
+			if id == "item2" {
+				ck = "ck2"
+			}
+			if x.previewFailure == "changed" {
+				ck = "new-key"
+			}
+			filter := r.URL.Query().Get("$expand")
+			var props []map[string]string
+			for _, property := range previewProperties {
+				if filter != "singleValueExtendedProperties($filter=id eq '"+property+"')" {
+					continue
+				}
+				values := map[string]string{"String 0x0037": "Subject <script>alert('x')</script> " + id, "String 0x0C1A": "Sender", "String 0x5D01": "sender@example.test", "String 0x0E04": "Recipient", "SystemTime 0x0E06": "2026-12-30T07:00:00Z", "Integer 0x0E07": "17", "String 0x1000": "Captured plain text body <img src=https://evil.example/track>"}
+				if x.previewFailure == "long-body" {
+					values["String 0x1000"] = strings.Repeat("α", maxPreviewBody)
+				}
+				if value, ok := values[property]; ok {
+					props = append(props, map[string]string{"id": property, "value": value})
+				}
+			}
+			if x.previewFailure == "wrong-property" {
+				props = []map[string]string{{"id": "String 0xBEEF", "value": "unexpected"}}
+			}
+			j(200, map[string]any{"id": id, "changeKey": ck, "singleValueExtendedProperties": props})
 		case r.Method == "GET" && strings.HasSuffix(p, "/items"):
 			j(200, map[string]any{"value": []Item{{ID: "item1", ChangeKey: "ck1", Type: "IPM.Note", Size: 100}, {ID: "item2", ChangeKey: "ck2", Type: "IPM.Note.SMIME", Size: 150}}})
 		case r.Method == "POST" && p == root+sourceBox+"/exportItems":

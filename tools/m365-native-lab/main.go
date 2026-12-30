@@ -38,6 +38,10 @@ func run(args []string, out io.Writer) error {
 	repository := f.String("repo", "", "dedicated native-mail test repository directory")
 	keyFile := f.String("key-file", "", "private repository key file, outside repository")
 	snapshot := f.String("snapshot", "", "full snapshot ID (latest for review only)")
+	listen := f.String("listen", "127.0.0.1:8787", "workspace loopback listener")
+	allowRestore := f.Bool("allow-restore", false, "enable reviewed tenant restores in the isolated workspace")
+	destinations := f.String("destinations", "", "comma-separated destination UPN allowlist (portal)")
+	journalDir := f.String("journal-dir", "", "private journal directory (portal)")
 	limit := f.Int("limit", 3, "sample size, 1 to 20")
 	destination := f.String("destination", "", "destination user principal name (plan, restore)")
 	journal := f.String("journal", "", "new restore journal path")
@@ -55,6 +59,9 @@ func run(args []string, out io.Writer) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
+	if command == "portal" {
+		return runPortal(ctx, out, *repository, *keyFile, *listen, *allowRestore, *destinations, *journalDir)
+	}
 	ctx, timeout := context.WithTimeout(ctx, 15*time.Minute)
 	defer timeout()
 	if strings.HasPrefix(command, "repo-") {
@@ -74,7 +81,7 @@ func run(args []string, out io.Writer) error {
 		return encode(map[string]any{"tenant": b.Tenant, "sourceMailbox": b.SourceMailbox, "destination": *destination, "items": len(b.Items), "snapshot": selected, "encryptedRepository": *repository != "", "writeMode": "create in a new BackupZit lab mail folder; existing items unchanged", "liveCalls": 0})
 	}
 	switch command {
-	case "discover", "folders", "items", "capture", "restore":
+	case "discover", "folders", "items", "capture", "capture-readable", "restore":
 	default:
 		return usage(out)
 	}
@@ -109,6 +116,12 @@ func run(args []string, out io.Writer) error {
 			return e
 		}
 		return encode(v)
+	case "capture-readable":
+		v, e := c.CaptureReadableSample(ctx, *user, *folder, *dir, *limit)
+		if e != nil {
+			return e
+		}
+		return encode(map[string]any{"directory": *dir, "items": len(v.Items), "readableCatalog": true, "version": v.Version})
 	case "capture":
 		v, e := c.CaptureSample(ctx, *mailbox, *folder, *dir, *limit)
 		if e != nil {
@@ -137,6 +150,8 @@ func usage(w io.Writer) error {
   folders  --mailbox 'MBX:...'
   items    --mailbox 'MBX:...' --folder 'native-folder-id' --limit 3
   capture  --mailbox 'MBX:...' --folder 'native-folder-id' --limit 3 --dir /new/sample
+  capture-readable --user user@example.com --folder 'native-folder-id' --limit 3 --dir /new/readable-sample
+  portal --repo /test-repository --key-file /private/repository.key
   plan     --dir /existing/sample --destination user@example.com
   repo-init   --repo /new/test-repository --key-file /private/new-repository.key
   repo-store  --dir /existing/sample --repo /test-repository --key-file /private/repository.key

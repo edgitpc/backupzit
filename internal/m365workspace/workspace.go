@@ -1,0 +1,436 @@
+// Package m365workspace is an isolated native-mail recovery workspace prototype.
+// It reads dedicated encrypted lab repositories, never the console database.
+// Production console RBAC, enrollment and scheduled jobs are separate gates.
+package m365workspace
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/max-zit/backupzit/internal/m365native"
+)
+
+//go:embed index.html workspace.js workspace.css
+var assets embed.FS
+
+type RestoreFunc func(context.Context, string, []string, string, string, func(m365native.RestoreProgress)) (m365native.RestoreResult, error)
+type Options struct {
+	Repository, KeyFile string
+	// Origin must be the exact loopback listener origin, e.g. http://127.0.0.1:8787.
+	Origin, LoginToken string
+	Tenant             string
+	Destinations       []string
+	JournalDirectory   string
+	Restore            RestoreFunc // nil makes tenant writes unavailable
+}
+type Workspace struct {
+	opts          Options
+	session, csrf string
+	expires       time.Time
+	ctx           context.Context
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	plans         map[string]*restorePlan
+	runs          map[string]*restoreRun
+	active        bool
+	closed        bool
+	wg            sync.WaitGroup
+}
+type restorePlan struct {
+	ID          string    `json:"id"`
+	Snapshot    string    `json:"snapshot"`
+	Tenant      string    `json:"tenant"`
+	Destination string    `json:"destination"`
+	Items       []string  `json:"items"`
+	Count       int       `json:"count"`
+	Expires     time.Time `json:"expires"`
+	Mode        string    `json:"mode"`
+	Used        bool      `json:"-"`
+}
+type itemOutcome struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	ImportedID string `json:"importedId,omitempty"`
+}
+type restoreRun struct {
+	ID           string        `json:"id"`
+	Snapshot     string        `json:"snapshot"`
+	Destination  string        `json:"destination"`
+	Status       string        `json:"status"`
+	Selected     int           `json:"selected"`
+	Acknowledged int           `json:"acknowledged"`
+	Verified     int           `json:"verified"` // independent verification is not implemented
+	FolderName   string        `json:"folderName,omitempty"`
+	Journal      string        `json:"journal"`
+	Error        string        `json:"error,omitempty"`
+	Items        []itemOutcome `json:"items"`
+	cancel       context.CancelFunc
+}
+
+func secret() (string, error) {
+	var b [32]byte
+	if _, e := rand.Read(b[:]); e != nil {
+		return "", e
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+func equal(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+func fullID(s string) bool {
+	b, e := hex.DecodeString(s)
+	return e == nil && len(b) == 32 && hex.EncodeToString(b) == s
+}
+
+func New(opts Options) (*Workspace, error) {
+	u, e := url.Parse(opts.Origin)
+	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("workspace requires an exact http://127.0.0.1:PORT origin; use an SSH tunnel")
+	}
+	if len(opts.LoginToken) < 32 {
+		return nil, errors.New("workspace needs a random login token of at least 32 characters")
+	}
+	if opts.Restore != nil {
+		if len(opts.Destinations) == 0 || opts.Tenant == "" {
+			return nil, errors.New("restore requires a tenant and explicit destination allowlist")
+		}
+		st, e := os.Lstat(opts.JournalDirectory)
+		if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0077 != 0 {
+			return nil, errors.New("restore journal directory must be a private real directory")
+		}
+	}
+	session, e := secret()
+	if e != nil {
+		return nil, e
+	}
+	csrf, e := secret()
+	if e != nil {
+		return nil, e
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Workspace{opts: opts, session: session, csrf: csrf, expires: time.Now().Add(time.Hour), ctx: ctx, cancel: cancel, plans: map[string]*restorePlan{}, runs: map[string]*restoreRun{}}, nil
+}
+func (w *Workspace) Close() { w.mu.Lock(); w.closed = true; w.mu.Unlock(); w.cancel(); w.wg.Wait() }
+
+func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	out.Header().Set("Cache-Control", "no-store")
+	out.Header().Set("Referrer-Policy", "no-referrer")
+	out.Header().Set("X-Content-Type-Options", "nosniff")
+	out.Header().Set("X-Frame-Options", "DENY")
+	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	expected, _ := url.Parse(w.opts.Origin)
+	if time.Now().After(w.expires) {
+		http.Error(out, "Workspace session expired; restart the lab command", http.StatusUnauthorized)
+		return
+	}
+	if r.Host != expected.Host {
+		http.Error(out, "Unexpected host", http.StatusForbidden)
+		return
+	}
+	if r.Method == "POST" && (r.Header.Get("Origin") != w.opts.Origin || (r.Header.Get("Sec-Fetch-Site") != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin")) {
+		http.Error(out, "Unexpected origin", http.StatusForbidden)
+		return
+	}
+	switch {
+	case r.Method == "GET" && r.URL.Path == "/":
+		raw, _ := assets.ReadFile("index.html")
+		out.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = out.Write(raw)
+		return
+	case r.Method == "GET" && (r.URL.Path == "/workspace.js" || r.URL.Path == "/workspace.css"):
+		name := strings.TrimPrefix(r.URL.Path, "/")
+		raw, _ := assets.ReadFile(name)
+		kind := "text/javascript; charset=utf-8"
+		if strings.HasSuffix(name, ".css") {
+			kind = "text/css; charset=utf-8"
+		}
+		out.Header().Set("Content-Type", kind)
+		_, _ = out.Write(raw)
+		return
+	case r.Method == "POST" && r.URL.Path == "/login":
+		var body struct {
+			Token string `json:"token"`
+		}
+		if !decode(out, r, &body) {
+			return
+		}
+		if !equal(body.Token, w.opts.LoginToken) {
+			http.Error(out, "Invalid workspace token", http.StatusUnauthorized)
+			return
+		}
+		http.SetCookie(out, &http.Cookie{Name: "bz_native_workspace", Value: w.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 3600})
+		send(out, map[string]bool{"ok": true})
+		return
+	}
+	cookie, e := r.Cookie("bz_native_workspace")
+	if e != nil || !equal(cookie.Value, w.session) {
+		http.Error(out, "Sign in with the workspace token", http.StatusUnauthorized)
+		return
+	}
+	if r.Method == "POST" && !equal(r.Header.Get("X-Workspace-CSRF"), w.csrf) {
+		http.Error(out, "Invalid request token", http.StatusForbidden)
+		return
+	}
+	switch {
+	case r.Method == "GET" && r.URL.Path == "/api/catalog":
+		w.catalog(out, r)
+	case r.Method == "GET" && r.URL.Path == "/api/point":
+		sample, e := w.load(r.Context(), r.URL.Query().Get("id"))
+		if e != nil {
+			http.Error(out, "Restore point unavailable or integrity verification failed", http.StatusUnprocessableEntity)
+			return
+		}
+		send(out, sample)
+	case r.Method == "POST" && r.URL.Path == "/api/plan":
+		w.plan(out, r)
+	case r.Method == "POST" && r.URL.Path == "/api/restore":
+		w.restore(out, r)
+	case r.Method == "POST" && r.URL.Path == "/api/cancel":
+		var body struct {
+			ID string `json:"id"`
+		}
+		if !decode(out, r, &body) {
+			return
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		run := w.runs[body.ID]
+		if run == nil || run.cancel == nil || run.Status != "running" {
+			http.Error(out, "No active restore", http.StatusConflict)
+			return
+		}
+		run.cancel()
+		send(out, map[string]bool{"cancellationRequested": true})
+	case r.Method == "GET" && r.URL.Path == "/api/run":
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		run := w.runs[r.URL.Query().Get("id")]
+		if run == nil {
+			http.NotFound(out, r)
+			return
+		}
+		send(out, run)
+	default:
+		http.NotFound(out, r)
+	}
+}
+func decode(out http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(out, r.Body, 64<<10)
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if d.Decode(v) != nil || d.Decode(new(any)) != io.EOF {
+		http.Error(out, "Invalid request", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+func send(out http.ResponseWriter, v any) {
+	out.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(out).Encode(v)
+}
+func (w *Workspace) load(ctx context.Context, id string) (*m365native.RepositorySample, error) {
+	if !fullID(id) {
+		return nil, errors.New("select a full snapshot ID")
+	}
+	return m365native.LoadRepositorySample(ctx, w.opts.Repository, w.opts.KeyFile, id)
+}
+
+type catalogPoint struct {
+	ID        string    `json:"snapshot"`
+	Captured  time.Time `json:"captured"`
+	Tenant    string    `json:"tenant"`
+	Mailbox   string    `json:"mailbox"`
+	Account   string    `json:"account"`
+	Folder    string    `json:"folder"`
+	FolderID  string    `json:"folderId"`
+	Items     int       `json:"items"`
+	Readable  bool      `json:"readable"`
+	Available bool      `json:"available"`
+}
+
+func (w *Workspace) catalog(out http.ResponseWriter, r *http.Request) {
+	points, e := m365native.ListRepositorySnapshots(r.Context(), w.opts.Repository, w.opts.KeyFile)
+	if e != nil {
+		http.Error(out, "Cannot read the dedicated test repository", http.StatusUnprocessableEntity)
+		return
+	}
+	if len(points) > 200 {
+		http.Error(out, "Repository exceeds the 200-point workspace lab limit", http.StatusUnprocessableEntity)
+		return
+	}
+	list := make([]catalogPoint, 0, len(points))
+	for _, point := range points {
+		v, e := w.load(r.Context(), point.ID)
+		if e != nil {
+			list = append(list, catalogPoint{ID: point.ID, Captured: point.Time})
+			continue
+		}
+		b := v.Manifest
+		name := b.SourceUser
+		if name == "" {
+			name = b.SourceMailbox
+		}
+		folder := b.FolderName
+		if folder == "" {
+			folder = "Captured mail folder"
+		}
+		list = append(list, catalogPoint{ID: point.ID, Captured: b.Captured, Tenant: b.Tenant, Mailbox: b.SourceMailbox, Account: name, Folder: folder, FolderID: b.SourceFolder, Items: len(b.Items), Readable: b.Version == 2, Available: true})
+	}
+	destinations := append([]string{}, w.opts.Destinations...)
+	send(out, map[string]any{"points": list, "csrf": w.csrf, "restoreEnabled": w.opts.Restore != nil, "destinations": destinations, "scope": "Captured mail samples only; no live mailbox queries"})
+}
+func (w *Workspace) plan(out http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Snapshot    string   `json:"snapshot"`
+		Items       []string `json:"items"`
+		Destination string   `json:"destination"`
+	}
+	if !decode(out, r, &body) {
+		return
+	}
+	if w.opts.Restore == nil {
+		http.Error(out, "Tenant restoration is disabled for this workspace", http.StatusForbidden)
+		return
+	}
+	if !slices.Contains(w.opts.Destinations, body.Destination) {
+		http.Error(out, "Destination is not allowed", http.StatusForbidden)
+		return
+	}
+	sample, e := w.load(r.Context(), body.Snapshot)
+	if e != nil {
+		http.Error(out, "Restore point unavailable or damaged", http.StatusUnprocessableEntity)
+		return
+	}
+	if !strings.EqualFold(sample.Manifest.Tenant, w.opts.Tenant) {
+		http.Error(out, "Restore point belongs to another tenant", http.StatusForbidden)
+		return
+	}
+	if len(body.Items) == 0 || len(body.Items) > m365native.MaxSample {
+		http.Error(out, "Select captured messages", http.StatusBadRequest)
+		return
+	}
+	seen := map[string]bool{}
+	for _, id := range body.Items {
+		if seen[id] || !slices.ContainsFunc(sample.Manifest.Items, func(it m365native.StoredItem) bool { return it.ID == id }) {
+			http.Error(out, "Invalid selection for this restore point", http.StatusBadRequest)
+			return
+		}
+		seen[id] = true
+	}
+	id, e := secret()
+	if e != nil {
+		http.Error(out, "Cannot create plan", 500)
+		return
+	}
+	plan := &restorePlan{ID: id, Snapshot: body.Snapshot, Tenant: sample.Manifest.Tenant, Destination: body.Destination, Items: append([]string{}, body.Items...), Count: len(body.Items), Expires: time.Now().Add(10 * time.Minute), Mode: "Create messages in a new BackupZit lab folder; originals unchanged"}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for id, p := range w.plans {
+		if time.Now().After(p.Expires) {
+			delete(w.plans, id)
+		}
+	}
+	if len(w.plans) >= 50 {
+		http.Error(out, "Too many open plans; wait for expiry", http.StatusTooManyRequests)
+		return
+	}
+	w.plans[id] = plan
+	send(out, plan)
+}
+func (w *Workspace) restore(out http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Plan    string `json:"plan"`
+		Confirm bool   `json:"confirm"`
+	}
+	if !decode(out, r, &body) {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	p := w.plans[body.Plan]
+	if !body.Confirm || p == nil || p.Used || time.Now().After(p.Expires) {
+		http.Error(out, "Plan missing, expired or already used; review again", http.StatusConflict)
+		return
+	}
+	if w.opts.Restore == nil || w.closed || w.active || len(w.runs) >= 50 {
+		http.Error(out, "Restore unavailable or already active", http.StatusConflict)
+		return
+	}
+	id, e := secret()
+	if e != nil {
+		http.Error(out, "Cannot start restore", 500)
+		return
+	}
+	run := &restoreRun{ID: id, Snapshot: p.Snapshot, Destination: p.Destination, Status: "running", Selected: p.Count, Journal: filepath.Join(w.opts.JournalDirectory, "restore-"+id+".jsonl")}
+	for _, id := range p.Items {
+		run.Items = append(run.Items, itemOutcome{ID: id, Status: "pending"})
+	}
+	p.Used = true
+	w.active = true
+	w.runs[id] = run
+	ctx, cancel := context.WithTimeout(w.ctx, 15*time.Minute)
+	run.cancel = cancel
+	w.wg.Add(1)
+	go w.execute(ctx, p, run)
+	send(out, map[string]string{"id": id})
+}
+func (w *Workspace) execute(ctx context.Context, p *restorePlan, run *restoreRun) {
+	defer w.wg.Done()
+	defer run.cancel()
+	update := func(ev m365native.RestoreProgress) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if ev.FolderName != "" && ev.Phase == "folder-created" {
+			run.FolderName = ev.FolderName
+		}
+		for i := range run.Items {
+			it := &run.Items[i]
+			if it.ID != ev.SourceID {
+				continue
+			}
+			switch ev.Phase {
+			case "importing":
+				it.Status = "submitted"
+			case "imported":
+				if it.Status != "acknowledged" {
+					run.Acknowledged++
+				}
+				it.Status = "acknowledged"
+				it.ImportedID = ev.ImportedID
+			}
+		}
+	}
+	_, e := w.opts.Restore(ctx, p.Snapshot, append([]string{}, p.Items...), p.Destination, run.Journal, update)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.active = false
+	if e != nil {
+		run.Status = "stopped"
+		run.Error = "Restore stopped. A write may have completed; inspect the destination and durable journal before retrying."
+		for i := range run.Items {
+			switch run.Items[i].Status {
+			case "submitted":
+				run.Items[i].Status = "uncertain"
+			case "pending":
+				run.Items[i].Status = "not attempted"
+			}
+		}
+	} else if run.Acknowledged != run.Selected {
+		run.Status = "stopped"
+		run.Error = "Not all selected items have durable acknowledgements; inspect the journal."
+	} else {
+		run.Status = "acknowledged"
+	}
+}

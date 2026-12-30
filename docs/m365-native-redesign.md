@@ -1,7 +1,8 @@
 # Microsoft 365 subsystem redesign
 
-Status: isolated native-mail and encrypted-repository milestones on upstream
-v0.85.0. No production server, agent, job, database migration or UI is changed.
+Status: isolated native-mail, encrypted-repository and first mail-workspace
+milestones on upstream v0.85.0. No production server, agent, job, database migration
+or production UI is changed.
 The existing repository format is reused without modification.
 
 ## Product outcome
@@ -101,7 +102,39 @@ remains a separate acceptance step.
 
 The [recovery workspace contract](m365-recovery-workspace.md) defines the UI
 requirements: real stored-data navigation, timeline, search, preview, selection
-and direct tenant restore. This milestone does not implement that interface.
+and direct tenant restore.
+
+## Third milestone: stored-data mail workspace
+
+The separate `portal` lab command now serves a real three-pane mail browser from
+the dedicated encrypted snapshots. A `capture-readable` command records native
+extended properties and a bounded plain-text body, requiring the listed item ID
+and change key on every property read and on the subsequent export. Both readable
+metadata and the opaque restore bytes commit together. No parsing of export bytes
+or unproven Outlook/native ID mapping is used. Version-1 captures keep working
+with an explicit unavailable-preview state.
+
+The workspace supports account navigation, exact capture-point selection, scoped
+search, sorting, attachment-presence filtering, multi-selection, plain-text
+previews and a visible basket. Browse mode makes no Microsoft calls and tenant
+writes are disabled by default. Explicit restore mode uses the configured
+certificate application and a destination allowlist. A reviewed one-use plan
+pins the full snapshot, tenant, source items and destination; the worker reloads
+and verifies the snapshot before writing. Progress is driven by durable journal
+phases, distinguishing acknowledged imports from independent verification.
+Cancellation stops remaining work without deleting already-created items or
+replaying uncertain imports.
+
+This is an isolated owner-operated prototype reached through an SSH tunnel, with
+loopback-only binding, an expiring temporary login, same-origin/CSRF checks and
+no console or production service integration. It is still bounded to mail samples
+and 200 catalog points. There is no attachment download, rich MIME/HTML preview,
+full mailbox tree or other service adapter yet. Automated tests cover encrypted
+catalog data, source-version binding, selection, authorization boundaries,
+expiry/replay, cancellation and uncertainty. Browser testing uses synthetic
+snapshots and a mock restore callback, not a live Microsoft mutation. A live test
+of readable property responses and selected repository-based restoration remains
+necessary before building production integration on this foundation.
 
 ## Subsequent implementation boundaries
 

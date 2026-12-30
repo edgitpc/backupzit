@@ -26,25 +26,42 @@ type Bundle struct {
 	SourceFolder  string       `json:"sourceFolder"`
 	Captured      time.Time    `json:"capturedAt"`
 	Items         []StoredItem `json:"items"`
+	SourceUser    string       `json:"sourceUser,omitempty"`
+	FolderName    string       `json:"folderName,omitempty"`
 }
 type StoredItem struct {
-	ID        string `json:"id"`
-	ChangeKey string `json:"changeKey"`
-	Type      string `json:"type"`
-	File      string `json:"file"`
-	Bytes     int    `json:"bytes"`
-	SHA256    string `json:"sha256"`
+	ID        string       `json:"id"`
+	ChangeKey string       `json:"changeKey"`
+	Type      string       `json:"type"`
+	File      string       `json:"file"`
+	Bytes     int          `json:"bytes"`
+	SHA256    string       `json:"sha256"`
+	Preview   *MailPreview `json:"preview,omitempty"`
 }
 
 // CaptureSample exports at most 20 explicitly chosen folder items. A manifest
 // appears only after every requested export succeeds and its bytes are saved.
 func (c *Client) CaptureSample(ctx context.Context, mailbox, folder, dir string, limit int) (*Bundle, error) {
+	return c.captureSample(ctx, mailbox, folder, dir, limit, "", "")
+}
+
+func (c *Client) captureSample(ctx context.Context, mailbox, folder, dir string, limit int, user, folderName string) (*Bundle, error) {
 	items, e := c.Items(ctx, mailbox, folder, limit)
 	if e != nil {
 		return nil, e
 	}
 	if len(items) == 0 {
 		return nil, errors.New("the selected test folder is empty")
+	}
+	previews := map[string]*MailPreview{}
+	if user != "" {
+		for _, item := range items {
+			preview, e := c.mailPreview(ctx, mailbox, folder, item)
+			if e != nil {
+				return nil, e
+			}
+			previews[item.ID] = preview
+		}
 	}
 	exported, e := c.Export(ctx, mailbox, items)
 	if e != nil {
@@ -57,7 +74,10 @@ func (c *Client) CaptureSample(ctx context.Context, mailbox, folder, dir string,
 	if e = os.Mkdir(dir, 0700); e != nil {
 		return nil, errors.New("capture directory must not already exist, and its parent must exist")
 	}
-	b := &Bundle{Version: 1, Tenant: c.auth.tenant, Application: c.auth.app, SourceMailbox: mailbox, SourceFolder: folder, Captured: time.Now().UTC()}
+	b := &Bundle{Version: 1, Tenant: c.auth.tenant, Application: c.auth.app, SourceMailbox: mailbox, SourceFolder: folder, Captured: time.Now().UTC(), SourceUser: user, FolderName: folderName}
+	if user != "" {
+		b.Version = 2
+	}
 	for i, it := range exported {
 		raw, e := base64.StdEncoding.DecodeString(it.Data)
 		if e != nil {
@@ -68,9 +88,12 @@ func (c *Client) CaptureSample(ctx context.Context, mailbox, folder, dir string,
 		if e = os.WriteFile(filepath.Join(dir, name), raw, 0600); e != nil {
 			return nil, errors.New("cannot save exported bytes; incomplete capture has no manifest")
 		}
-		b.Items = append(b.Items, StoredItem{ID: it.ItemID, ChangeKey: it.ChangeKey, Type: types[it.ItemID], File: name, Bytes: len(raw), SHA256: hex.EncodeToString(sum[:])})
+		b.Items = append(b.Items, StoredItem{ID: it.ItemID, ChangeKey: it.ChangeKey, Type: types[it.ItemID], File: name, Bytes: len(raw), SHA256: hex.EncodeToString(sum[:]), Preview: previews[it.ItemID]})
 	}
 	data, _ := json.MarshalIndent(b, "", "  ")
+	if len(data) > maxManifest {
+		return nil, errors.New("readable capture manifest exceeds the lab limit; no complete capture was committed")
+	}
 	if e = os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0600); e != nil {
 		return nil, errors.New("cannot commit capture manifest")
 	}
@@ -106,18 +129,21 @@ func LoadBundle(dir string) (*Bundle, [][]byte, error) {
 
 // loadBundle applies the same validation to a local capture and repository data.
 func loadBundle(load func(string, int64) ([]byte, error)) (*Bundle, [][]byte, error) {
-	raw, e := load("manifest.json", 1<<20)
+	raw, e := load("manifest.json", maxManifest)
 	if e != nil {
 		return nil, nil, e
 	}
 	var b Bundle
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.DisallowUnknownFields()
-	if d.Decode(&b) != nil || b.Version != 1 || !guidRE.MatchString(b.Tenant) || !guidRE.MatchString(b.Application) || b.SourceMailbox == "" || b.SourceFolder == "" || b.Captured.IsZero() || len(b.Items) < 1 || len(b.Items) > MaxSample {
+	if d.Decode(&b) != nil || (b.Version != 1 && b.Version != 2) || !guidRE.MatchString(b.Tenant) || !guidRE.MatchString(b.Application) || b.SourceMailbox == "" || b.SourceFolder == "" || b.Captured.IsZero() || len(b.Items) < 1 || len(b.Items) > MaxSample {
 		return nil, nil, errors.New("invalid or unsupported native-mail sample manifest")
 	}
 	if d.Decode(new(any)) != io.EOF {
 		return nil, nil, errors.New("trailing data in sample manifest")
+	}
+	if b.Version == 2 && (!validUPN(b.SourceUser) || len(b.FolderName) > 8192) {
+		return nil, nil, errors.New("invalid readable capture source")
 	}
 	var payloads [][]byte
 	total := 0
@@ -125,6 +151,9 @@ func loadBundle(load func(string, int64) ([]byte, error)) (*Bundle, [][]byte, er
 	for i, it := range b.Items {
 		if it.File != fmt.Sprintf("%02d.fts", i+1) || it.ID == "" || it.ChangeKey == "" || seen[it.ID] || !strings.HasPrefix(it.Type, "IPM.Note") || it.Bytes <= 0 || it.Bytes > maxResponse {
 			return nil, nil, errors.New("invalid sample item metadata or path")
+		}
+		if (b.Version == 1 && it.Preview != nil) || (b.Version == 2 && !validPreview(it.Preview)) {
+			return nil, nil, errors.New("invalid readable capture metadata")
 		}
 		seen[it.ID] = true
 		total += it.Bytes
@@ -151,14 +180,16 @@ type RestoreResult struct {
 	Journal     string `json:"journal"`
 }
 type journalEvent struct {
-	At          time.Time     `json:"at"`
-	Phase       string        `json:"phase"`
-	Tenant      string        `json:"tenant,omitempty"`
-	Destination string        `json:"destination,omitempty"`
-	Mailbox     string        `json:"mailbox,omitempty"`
-	Folder      *Folder       `json:"folder,omitempty"`
-	SourceID    string        `json:"sourceId,omitempty"`
-	Imported    *ImportResult `json:"imported,omitempty"`
+	At                time.Time     `json:"at"`
+	Phase             string        `json:"phase"`
+	Tenant            string        `json:"tenant,omitempty"`
+	Destination       string        `json:"destination,omitempty"`
+	Mailbox           string        `json:"mailbox,omitempty"`
+	Folder            *Folder       `json:"folder,omitempty"`
+	SourceID          string        `json:"sourceId,omitempty"`
+	Imported          *ImportResult `json:"imported,omitempty"`
+	Snapshot          string        `json:"snapshot,omitempty"`
+	SelectedSourceIDs []string      `json:"selectedSourceIds,omitempty"`
 }
 
 // RestoreSample writes only to a newly-created mail folder. Every non-idempotent
@@ -176,6 +207,10 @@ func (c *Client) RestoreSample(ctx context.Context, dir, destination, journalPat
 // restoreBundle receives an already validated capture, in memory. Repository
 // restores use it without writing decrypted mail to a temporary directory.
 func (c *Client) restoreBundle(ctx context.Context, b *Bundle, payloads [][]byte, destination, journalPath string) (result RestoreResult, err error) {
+	return c.restoreBundleProgress(ctx, b, payloads, destination, journalPath, "", nil)
+}
+
+func (c *Client) restoreBundleProgress(ctx context.Context, b *Bundle, payloads [][]byte, destination, journalPath, snapshot string, progress func(RestoreProgress)) (result RestoreResult, err error) {
 	result.Destination, result.Journal = destination, journalPath
 	var e error
 	if !strings.EqualFold(b.Tenant, c.auth.tenant) {
@@ -197,11 +232,22 @@ func (c *Client) restoreBundle(ctx context.Context, b *Bundle, payloads [][]byte
 	defer journal.Close()
 	record := func(ev journalEvent) error {
 		ev.At = time.Now().UTC()
+		ev.Snapshot = snapshot
 		if e := json.NewEncoder(journal).Encode(ev); e != nil {
 			return errors.New("cannot write restore journal")
 		}
 		if e := journal.Sync(); e != nil {
 			return errors.New("cannot sync restore journal")
+		}
+		if progress != nil {
+			p := RestoreProgress{Phase: ev.Phase, SourceID: ev.SourceID}
+			if ev.Imported != nil {
+				p.ImportedID = ev.Imported.ItemID
+			}
+			if ev.Folder != nil {
+				p.FolderName = ev.Folder.Name
+			}
+			progress(p)
 		}
 		return nil
 	}
@@ -210,7 +256,11 @@ func (c *Client) restoreBundle(ctx context.Context, b *Bundle, payloads [][]byte
 			_ = record(journalEvent{Phase: "stopped-inspect-destination"})
 		}
 	}()
-	if e = record(journalEvent{Phase: "creating-folder", Tenant: b.Tenant, Destination: destination, Mailbox: mailbox, Folder: &Folder{Name: name}}); e != nil {
+	selectedSourceIDs := make([]string, len(b.Items))
+	for i, it := range b.Items {
+		selectedSourceIDs[i] = it.ID
+	}
+	if e = record(journalEvent{Phase: "creating-folder", Tenant: b.Tenant, Destination: destination, Mailbox: mailbox, Folder: &Folder{Name: name}, SelectedSourceIDs: selectedSourceIDs}); e != nil {
 		return result, e
 	}
 	result.Folder, e = c.CreateMailFolder(ctx, mailbox, name)

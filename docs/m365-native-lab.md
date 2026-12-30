@@ -235,3 +235,118 @@ This adapter currently accepts a local repository directory only. Direct SMB and
 other backend configuration, scalable native capture, tenant credential
 management and the recovery portal are later integration milestones. The
 128 MiB / 20-item sample bounds still apply.
+
+## 8. Browse a captured native mail sample
+
+The isolated lab now includes a recovery workspace. It reads real, verified
+snapshots from the dedicated encrypted test repository, without querying the
+live tenant while browsing. It is not installed into the production console.
+
+A version-1 capture has no readable message catalog. It remains restorable but
+shows an honest preview-unavailable state. To see subjects, senders, dates, flags,
+display recipients and a plain-text body, capture a **new** version-2 sample:
+
+```sh
+/root/backupzit-m365-native-lab capture-readable \
+  --user user@example.com --folder "$LAB_FOLDER_ID" --limit 3 \
+  --dir /root/m365-native-readable-sample
+
+/root/backupzit-m365-native-lab repo-store \
+  --dir /root/m365-native-readable-sample \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key
+```
+
+The repository and external key must first have been created with `repo-init`
+as described above. Existing captures are not enriched in place or overwritten.
+The command prints a summary, not private message subjects or bodies.
+
+Readable fields come from native `mailboxItem.singleValueExtendedProperties`,
+not from parsing the opaque payload or assuming Outlook/native IDs match. Each
+property response must return the original native item ID and change key. The
+export must then return the same key before the manifest commits. If the source
+changes, capture fails instead of attaching a current preview to older content.
+For this small proof, properties are read individually using documented `eq`
+filters; this is deliberately not the final high-throughput collector.
+
+Plain text is bounded to 128 KiB per message with explicit truncation state;
+missing bodies/flags/times remain missing. The encrypted manifest has a 4 MiB
+bound. To/Cc are display-recipient properties, not a complete SMTP recipient
+catalog. Attachment presence comes from message flags. Attachment names/content
+and MIME/HTML previews are not collected in this milestone. Original attachments
+remain within the unchanged native import/export payload.
+
+### Start in browse mode
+
+On the isolated Linux test machine, run in the foreground:
+
+```sh
+/root/backupzit-m365-native-lab portal \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key
+```
+
+From the operator's computer, open a separate terminal and create a tunnel:
+
+```sh
+ssh -N -L 8787:127.0.0.1:8787 operator@TEST-MACHINE
+```
+
+Open `http://127.0.0.1:8787`, enter the temporary workspace token printed by the
+lab process, choose the source account and an exact restore point, then browse,
+search, preview and select captured messages. Keep the token private. The
+listener accepts only `127.0.0.1`, requires its exact Host/Origin, and expires
+after one hour. Ctrl+C stops it; no service, production job or database changes.
+Use the same local/remote port so the origin check remains exact.
+
+The page has account/service navigation, capture-time selection with a full
+snapshot identity, a mail list, plain-text preview, sorting, attachment-presence
+filter and a visible selection basket. Search covers only messages captured in
+the selected point/folder, including stored plain text; missing/truncated bodies
+are not advertised as fully searchable. Changing restore points clears selection.
+Other services are visibly unavailable until their own capture/restore adapters
+are implemented. This is a maximum-20-item mail sample, not the existing full
+production mailbox backup. The lab catalog currently permits at most 200 points.
+
+### Enable reviewed tenant restores in the lab
+
+After browse-mode acceptance, stop the lab process and start it with the same
+certificate environment, explicit allowed destinations and a private journal
+directory:
+
+```sh
+/root/backupzit-m365-native-lab portal \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key \
+  --allow-restore --destinations user@example.com \
+  --journal-dir /root/m365-native-portal-journals
+```
+
+Select messages, choose an allowed destination and review the plan. Confirmation
+uses a one-use, ten-minute plan held on the server that pins the full snapshot,
+source item IDs, tenant and destination. Client-supplied replacements are rejected.
+All payloads are revalidated before the first Microsoft request. The application
+creates a new folder and imports only the selected native payloads; there is no
+Microsoft device-code sign-in, send, overwrite or deletion operation.
+
+Progress distinguishes pending, submitted, acknowledged, uncertain and
+not-attempted messages. **Acknowledged is not independently verified.** Journal
+entries are synced before and after mutations, bind the snapshot and source
+items, and omit import URLs/tokens. Only one restore can run at once. Stop
+remaining items requests cancellation; it does not roll back already-created
+objects and never automatically replays an uncertain import. Closing the process
+cancels the worker and waits for it to record its final state. In-memory plan/run
+history resets on restart; durable JSONL journals remain for inspection.
+
+This owner-operated, SSH-tunneled prototype does not replace console RBAC, an
+administrative credential store or a production recovery audit UI. Those remain
+integration gates, as do all other M365 services and larger captures. Live readable
+property capture and the repository-to-tenant selection flow must be accepted
+against the test tenant before any production integration.
+
+Primary references:
+
+- [Native mailbox item properties](https://learn.microsoft.com/en-us/graph/api/resources/mailboxitem?view=graph-rest-1.0)
+- [Read native item extended properties](https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get?view=graph-rest-1.0)
+- [Plain-text body property](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagbody-canonical-property)
+- [Message flags](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagmessageflags-canonical-property)

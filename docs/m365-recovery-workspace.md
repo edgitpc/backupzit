@@ -6,8 +6,14 @@ preview workflow already evaluated, extended with a coherent restore timeline,
 search, selection and direct tenant recovery. A type-selection landing page or
 an unconnected visual mockup is not an accepted implementation.
 
-These are implementation requirements. The new portal is not implemented by the
-native-mail lab or repository milestone.
+These are full-product acceptance requirements. The isolated native-mail lab now
+implements a first mail workspace over dedicated encrypted test snapshots:
+account navigation, capture-time selection, searchable stored plain-text metadata,
+preview, multi-selection, reviewed one-use restore plans, cancellation and item
+outcomes. It is not yet a production console portal or a complete implementation
+of this contract. Attachment downloads, other workloads, full mailbox/folder
+catalogs, console launchers/RBAC and large-scale capture remain to be implemented.
+See [the lab walkthrough](m365-native-lab.md#8-browse-a-captured-native-mail-sample).
 
 ## Recovery workflow
 
@@ -51,9 +57,9 @@ native-mail lab or repository milestone.
   folder, account, restore point or wider catalog. Body search requires an actual
   indexed body: never imply coverage that does not exist.
 - Previews and search results come from metadata/readable representations stored
-  with the same captured version as the native restore payload. Prove native/
-  Outlook item ID interoperability before using a separate API for metadata or
-  MIME. Do not parse or reconstruct opaque export data to fake a preview.
+  with the same captured version as the native restore payload. The first mail implementation uses native extended properties with the
+  same native item ID/change key, avoiding cross-API mapping. Prove native/Outlook
+  item ID interoperability before using a separate API for metadata or MIME. Do not parse or reconstruct opaque export data to fake a preview.
 
 ## Recovery and operational guarantees
 
