@@ -21,10 +21,9 @@ Passing them is not a real-tenant restore result.
 
 ## 2. Configure one application and certificate
 
-Use the existing backup application if one shared app is required. Leave its
-existing client secret and read permissions in place so scheduled production
-backups can continue. Alternatively use a dedicated lab application for the
-feasibility test and migrate the credential design after acceptance.
+Use the existing backup application. Add the certificate to that same app and
+leave its existing client secret and read permissions in place, so scheduled
+production backups can continue.
 
 Generate a certificate and private key on the test machine:
 
