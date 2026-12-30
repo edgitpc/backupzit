@@ -265,7 +265,10 @@ Readable fields come from native `mailboxItem.singleValueExtendedProperties`,
 not from parsing the opaque payload or assuming Outlook/native IDs match. Each
 property response must return the original native item ID and change key. The
 export must then return the same key before the manifest commits. If the source
-changes, capture fails instead of attaching a current preview to older content.
+changes, capture fails instead of attaching a current preview to older content. Numeric property IDs are compared by
+type and hexadecimal value, so padding such as `String 0x37` / `String 0x0037`
+does not change identity. A mismatched property still fails; diagnostics show only
+its type/hex identifier or a redacted format marker, never the property value.
 For this small proof, properties are read individually using documented `eq`
 filters; this is deliberately not the final high-throughput collector.
 

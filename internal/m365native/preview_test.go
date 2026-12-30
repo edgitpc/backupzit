@@ -124,3 +124,37 @@ func TestNativeSelectedRestoreIsPinnedAndJournaled(t *testing.T) {
 		t.Fatal(phases)
 	}
 }
+
+func TestReadableCaptureAcceptsEquivalentNumericPropertyIDs(t *testing.T) {
+	x := newFakeExchange(t)
+	x.previewFailure = "compact-tags"
+	b, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", filepath.Join(t.TempDir(), "sample"), 2)
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := b.Items[0].Preview
+	if p.Subject == "" || p.SenderName != "Sender" || p.Read == nil || !*p.Read || p.Received == nil || !p.BodyAvailable {
+		t.Fatalf("properties not mapped: %+v", p)
+	}
+}
+func TestPreviewPropertyIdentityAndRedactedDiagnostics(t *testing.T) {
+	for _, pair := range [][2]string{{"String 0x37", "String 0x0037"}, {"string 0X00000c1a", "String 0x0C1A"}, {"Integer 0xe07", "Integer 0x0E07"}, {"SystemTime 0x39", "SystemTime 0x0039"}} {
+		if !samePreviewProperty(pair[0], pair[1]) {
+			t.Fatal("equivalent numeric property rejected", pair)
+		}
+	}
+	for _, bad := range []string{"String 0x38", "Integer 0x37", "String 0x0037001F", "String 0x8000", "String 0x0", "String 0x+37", "String 0x 37", "String 0x0037 extra", "String {11111111-2222-4333-8444-555555555555} Id 0x37", "String 0x0037\nSECRET-email-body", "SECRET-token"} {
+		if samePreviewProperty(bad, "String 0x0037") {
+			t.Fatal("different/malformed property accepted", bad)
+		}
+		if strings.Contains(previewPropertyShape(bad), "SECRET") || strings.Contains(previewPropertyShape(bad), "11111111") {
+			t.Fatal("diagnostic exposed arbitrary property ID")
+		}
+	}
+	x := newFakeExchange(t)
+	x.previewFailure = "wrong-property"
+	_, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", filepath.Join(t.TempDir(), "sample"), 2)
+	if e == nil || e.Error() != "unexpected mailbox preview property (requested=String 0x0037, returned=String 0xBEEF)" {
+		t.Fatal("missing safe property diagnostic", e)
+	}
+}

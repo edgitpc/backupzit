@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +176,13 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 				}
 				if value, ok := values[property]; ok {
 					props = append(props, map[string]string{"id": property, "value": value})
+				}
+			}
+			if x.previewFailure == "compact-tags" {
+				for _, prop := range props {
+					parts := strings.Split(prop["id"], " 0x")
+					n, _ := strconv.ParseUint(parts[1], 16, 32)
+					prop["id"] = fmt.Sprintf("%s 0x%x", parts[0], n)
 				}
 			}
 			if x.previewFailure == "wrong-property" {

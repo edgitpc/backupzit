@@ -3,7 +3,9 @@ package m365native
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -104,11 +106,11 @@ func (c *Client) mailPreview(ctx context.Context, mailbox, folder string, item I
 			return nil, errors.New("message changed while reading its preview; capture again from a stable folder")
 		}
 		if len(x.Properties) > 1 {
-			return nil, errors.New("unexpected mailbox preview property response")
+			return nil, fmt.Errorf("unexpected mailbox preview property response (requested=%s, count=%d)", property, len(x.Properties))
 		}
 		for _, v := range x.Properties {
-			if !strings.EqualFold(v.ID, property) {
-				return nil, errors.New("unexpected mailbox preview property")
+			if !samePreviewProperty(v.ID, property) {
+				return nil, fmt.Errorf("unexpected mailbox preview property (requested=%s, returned=%s)", property, previewPropertyShape(v.ID))
 			}
 			values[property] = v.Value
 		}
@@ -144,4 +146,33 @@ func (c *Client) mailPreview(ctx context.Context, mailbox, folder string, item I
 		return nil, errors.New("mailbox preview exceeds metadata bounds")
 	}
 	return out, nil
+}
+
+// Property tags are numeric identifiers, not padded display strings. Compare
+// the explicit type and numeric property ID; never accept an unrelated tag,
+// a full 32-bit property-tag/type combination, or a named-property namespace.
+var previewPropertyRE = regexp.MustCompile(`(?i)^(String|Integer|SystemTime) 0x([0-9a-f]{1,8})$`)
+
+func parsePreviewProperty(s string) (string, uint64, bool) {
+	parts := previewPropertyRE.FindStringSubmatch(s)
+	if parts == nil {
+		return "", 0, false
+	}
+	n, e := strconv.ParseUint(parts[2], 16, 32)
+	return strings.ToLower(parts[1]), n, e == nil && n >= 1 && n <= 0x7fff
+}
+func samePreviewProperty(a, b string) bool {
+	ak, an, aok := parsePreviewProperty(a)
+	bk, bn, bok := parsePreviewProperty(b)
+	return aok && bok && ak == bk && an == bn
+}
+
+// Diagnostics expose only a bounded type/hex property identifier. No returned
+// values, arbitrary IDs, message content, request URLs or tokens are printed.
+func previewPropertyShape(s string) string {
+	parts := previewPropertyRE.FindStringSubmatch(s)
+	if parts == nil {
+		return "unrecognized-format"
+	}
+	return parts[1] + " 0x" + parts[2]
 }
