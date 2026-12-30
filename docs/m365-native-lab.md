@@ -244,7 +244,7 @@ live tenant while browsing. It is not installed into the production console.
 
 A version-1 capture has no readable message catalog. It remains restorable but
 shows an honest preview-unavailable state. To see subjects, senders, dates, flags,
-display recipients and a plain-text body, capture a **new** version-2 sample:
+display recipients and a plain-text body, capture a **new** version-3 sample:
 
 ```sh
 /root/backupzit-m365-native-lab capture-readable \
@@ -282,21 +282,44 @@ existing `Mail.Read` permission. A fallback body is accepted **only** if the
 returned ID exactly equals the native item ID, its nonempty change key exactly
 equals the native version, and its body explicitly has type `text` and a content
 value. A genuinely empty text body is valid. An invalid ID, identity/version
-mismatch, omitted body, HTML response, denied request or network failure aborts
-the new capture. There is no guessed ID conversion or subject/date lookup.
+mismatch, omitted body, an unexpected content type for that request, denied
+request or network failure aborts the new capture. There is no guessed ID conversion or subject/date lookup.
 This runtime compatibility check must pass for each item; compatibility is not
 assumed for every native/Outlook identifier format.
 
-Plain text is bounded to 128 KiB per message with explicit truncation state.
-The capture summary reports `bodiesAvailable`, `bodiesWithText` and
-`bodiesTruncated`, without displaying private content. Old snapshots with missing
-bodies remain readable with their original honest unavailable-body state; a new
-capture and snapshot are needed to obtain body previews. Flags/times can still be
-absent. The encrypted manifest has a 4 MiB bound. To/Cc are display-recipient
-properties, not a complete SMTP recipient catalog. Attachment presence comes from
-message flags. Attachment names/content and MIME/HTML previews are not collected
-in this milestone. Original attachments remain within the unchanged native
-import/export payload. Browser rendering still uses text nodes, never HTML.
+New readable captures also request the original HTML body through the same
+Graph message endpoint with `Prefer: outlook.body-content-type="html"`. This
+separate response must again match the exact native item ID and change key, and
+must explicitly have type `html`. An empty HTML body is distinguishable from a
+missing response. A mismatch prevents the complete capture from committing.
+Version 3 stores text and original HTML as separate fields in the encrypted
+manifest. Existing version-1 and version-2 snapshots remain supported; older lab
+binaries intentionally cannot read version 3 and must be stopped before updating.
+
+Plain text is bounded to 128 KiB and HTML to 256 KiB per message, with explicit
+truncation states. The manifest bound is now 32 MiB for the lab's maximum 20-item
+sample; captures exceeding it fail instead of silently omitting data. Summaries
+report `bodiesAvailable`, `bodiesWithText`, `bodiesTruncated`,
+`htmlBodiesAvailable` and `htmlBodiesTruncated`, never private content. Old points
+are not overwritten: a new capture/snapshot is required for original HTML.
+To/Cc are display-recipient properties, not a complete SMTP recipient catalog.
+Attachment presence comes from message flags. Individual attachment download and
+`cid:` inline-image resolution remain unavailable; the native restore payload
+still contains original attachments unchanged.
+
+The preview defaults to **Formatted HTML**, with a **Plain text** toggle. HTML
+is served in its own opaque-origin iframe with both an empty iframe sandbox and
+an HTTP CSP sandbox. JavaScript, forms, nested frames, plugins and portal access
+are disabled. Remote HTTP/HTTPS images, styles and fonts are explicitly enabled
+according to the operator's requested policy. These remote assets are live
+references, not frozen or cached backup content, and may change or disappear.
+
+The parent portal never inserts email HTML into its DOM. A preview-only ticket
+is bound to the exact snapshot and item, expires with the workspace process
+session, and grants no portal API or restore authority. It is not the session
+cookie or CSRF token. The preview sends no referrer and cannot read the parent
+portal. Opaque-origin/cross-site requests to the portal API are rejected. Opening
+HTML still performs no Microsoft calls and never modifies a mailbox.
 
 ### Start in browse mode
 

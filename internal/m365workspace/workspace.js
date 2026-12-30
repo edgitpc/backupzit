@@ -59,8 +59,8 @@ function renderPoint(){
  $('point-count').textContent=`${b?.items.length||0} messages`;
  $('folders').textContent=b?.folderName|| (b?'Captured mail folder':'Select a restore point');
  $('folder-title').textContent=b?.folderName||'Mail';
- $('search-scope').textContent=!b?'Scope: choose a captured restore point.':b.version===2?'Scope: captured messages in this point and folder. Body search covers stored plain text; some bodies may be missing or truncated.':'Scope: selected capture only. This older sample has no readable catalog; subject/body search is unavailable.';
- $('search').disabled=!b||b.version!==2;$('attachments').disabled=!b||b.version!==2;
+ $('search-scope').textContent=!b?'Scope: choose a captured restore point.':b.version>=2?'Scope: captured messages in this point and folder. Body search covers stored plain text; some bodies may be missing or truncated.':'Scope: selected capture only. This older sample has no readable catalog; subject/body search is unavailable.';
+ $('search').disabled=!b||b.version<2;$('attachments').disabled=!b||b.version<2;
  $('search').value='';$('attachments').checked=false;renderRows();showPreview(null);basket();
 }
 function matching(){
@@ -98,8 +98,15 @@ function showPreview(item){
  for(const [k,v]of [['From',[p.senderName,p.senderAddress].filter(Boolean).join(' · ')||'Not captured'],['To',p.to||'Not captured'],['Cc',p.cc||'Not captured'],['Received',stamp(p.received)],['Sent',stamp(p.sent)],['State',p.read===undefined?'Not captured':p.read?'Read':'Unread']])dl.append(node('dt',k),node('dd',v));
  pane.append(dl);
  if(p.hasAttachments)pane.append(node('p','Attachments are included in the native restore payload. Listing and downloading individual attachments is not available yet.','muted'));
- pane.append(node('pre',p.bodyAvailable?(p.body||'(Empty plain-text body)'):'Plain-text body not available in this capture. Signed or encrypted content may require a mail client.','body-text'));
- if(p.bodyTruncated)pane.append(node('p','Preview truncated at the lab size limit. The native restore payload is unchanged.','muted'));
+ const body=node('div',undefined,'message-body');
+ const showText=()=>{body.replaceChildren(node('pre',p.bodyAvailable?(p.body||'(Empty plain-text body)'):'Plain-text body not available in this capture.','body-text'));if(p.bodyTruncated)body.append(node('p','Text preview truncated at the lab size limit.','muted'));};
+ const htmlURL=point?.htmlPreviews?.[item.id];
+ if(p.htmlAvailable&&htmlURL){
+  const controls=node('div',undefined,'preview-modes'),formatted=node('button','Formatted HTML','secondary active'),text=node('button','Plain text','secondary');formatted.type=text.type='button';
+  const showHTML=()=>{body.replaceChildren();const frame=node('iframe');frame.title='Formatted message body';frame.className='html-body';frame.setAttribute('sandbox','');frame.referrerPolicy='no-referrer';frame.src=htmlURL;body.append(frame);if(p.htmlTruncated)body.append(node('p','HTML preview truncated at the lab size limit.','muted'));formatted.classList.add('active');text.classList.remove('active');};
+  formatted.onclick=showHTML;text.onclick=()=>{showText();text.classList.add('active');formatted.classList.remove('active');};controls.append(formatted,text);pane.append(controls,node('p','Remote images and styles are enabled. JavaScript is disabled; the message is isolated from the portal.','muted'));showHTML();
+ }else{showText();pane.append(node('p','This restore point has no captured HTML. A new capture is needed for original formatting.','muted'));}
+ pane.append(body);
 }
 function basket(){
  $('selected-count').textContent=`${selected.size} message${selected.size===1?'':'s'} selected`;

@@ -36,6 +36,7 @@ type fakeExchange struct {
 	cfg                                Config
 	tokenCalls, folderCreates, imports int
 	bodyCalls                          int
+	htmlCalls                          int
 	next                               string
 	importAddress                      string
 	expire                             bool
@@ -144,8 +145,14 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 			}
 			j(200, map[string]string{"primaryMailboxId": box})
 		case r.Method == "GET" && strings.HasPrefix(p, "/v1.0/users/") && strings.Contains(p, "/messages/"):
-			x.bodyCalls++
-			if !strings.HasPrefix(p, "/v1.0/users/source@example.test/messages/") || r.URL.Query().Get("$select") != "id,changeKey,body" || r.Header.Get("Prefer") != `outlook.body-content-type="text"` {
+			format := "text"
+			if r.Header.Get("Prefer") == `outlook.body-content-type="html"` {
+				format = "html"
+				x.htmlCalls++
+			} else {
+				x.bodyCalls++
+			}
+			if !strings.HasPrefix(p, "/v1.0/users/source@example.test/messages/") || r.URL.Query().Get("$select") != "id,changeKey,body" || r.Header.Get("Prefer") != `outlook.body-content-type="`+format+`"` {
 				t.Error("body request lacks source scope or text preference")
 			}
 			id := p[strings.LastIndex(p, "/")+1:]
@@ -160,8 +167,20 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 			if x.previewFailure == "body-empty" {
 				text = ""
 			}
-			body := map[string]any{"contentType": "text", "content": text}
-			if x.previewFailure == "body-html" {
+			if format == "html" {
+				text = "<!doctype html><html><body><p><strong>Formatted message " + id + "</strong></p><table><tr><td>Cell</td></tr></table><img src=\"https://example.test/remote.png\"></body></html>"
+			}
+			if format == "html" && x.previewFailure == "html-long" {
+				text = strings.Repeat("<p>α</p>", maxPreviewHTML)
+			}
+			if format == "html" && x.previewFailure == "html-changed" {
+				ck = "new-key"
+			}
+			if x.previewFailure == "body-empty" {
+				text = ""
+			}
+			body := map[string]any{"contentType": format, "content": text}
+			if x.previewFailure == "body-html" && format == "text" {
 				body["contentType"] = "html"
 			}
 			if x.previewFailure == "body-no-content" {

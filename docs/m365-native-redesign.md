@@ -114,14 +114,21 @@ metadata and the opaque restore bytes commit together. No parsing of export byte
 or guessed Outlook/native ID conversion is used. If the native plain-text body
 property is absent, a read-only Graph message request asks for a text body. That
 response must prove exact item-ID and change-key equality with the native item;
-otherwise the capture aborts. Omitted bodies or unexpected HTML also fail the
-new capture. Version-1 captures and older version-2 captures keep working with
-explicit unavailable-preview states where appropriate.
+otherwise the capture aborts. Omitted bodies or a wrong content type also fail the
+new capture. Version-3 captures also collect the original HTML through a second
+Graph message-body read, bound to the same exact native ID/change key. Text and
+HTML are stored separately and encrypted; neither is used in place of the native
+restore payload. Version-1 and version-2 captures keep working with explicit
+unavailable-preview states where appropriate.
 
 The workspace supports account navigation, exact capture-point selection, scoped
 search, sorting, attachment-presence filtering, multi-selection, plain-text
-previews and a visible basket. Browse mode makes no Microsoft calls and tenant
-writes are disabled by default. Explicit restore mode uses the configured
+previews and a visible basket. Version-3 points offer original formatted HTML
+with remote images/styles/fonts, plus a plain-text toggle. HTML runs in an
+opaque-origin, script-disabled sandboxed iframe with per-item preview authority;
+it is never inserted into the portal DOM. Remote content is enabled at the
+operator's explicit request and remains a live reference. Browse mode makes no
+Microsoft calls and tenant writes are disabled by default. Explicit restore mode uses the configured
 certificate application and a destination allowlist. A reviewed one-use plan
 pins the full snapshot, tenant, source items and destination; the worker reloads
 and verifies the snapshot before writing. Progress is driven by durable journal
@@ -132,16 +139,18 @@ replaying uncertain imports.
 This is an isolated owner-operated prototype reached through an SSH tunnel, with
 loopback-only binding, an expiring temporary login, same-origin/CSRF checks and
 no console or production service integration. It is still bounded to mail samples
-and 200 catalog points. There is no attachment download, rich MIME/HTML preview,
-full mailbox tree or other service adapter yet. Automated tests cover encrypted
+and 200 catalog points. There is no attachment download, MIME export/preview,
+`cid:` image resolution, full mailbox tree or other service adapter yet. Automated tests cover encrypted
 catalog data, source-version binding, selection, authorization boundaries,
 expiry/replay, cancellation and uncertainty. Browser testing uses synthetic
 snapshots and a mock restore callback, not a live Microsoft mutation. A subsequent
 live browse test confirmed three real message rows, subjects, sender/recipient
 metadata, dates, search and selection, but found all three plain-text bodies
-absent from the native properties. The Graph body fallback is therefore a
-separate live acceptance step, as is selected repository-based restoration,
-before building production integration on this foundation.
+absent from the native properties. The next live test confirmed that the
+version-checked Graph fallback displays captured message text. Formatted HTML
+has passed browser checks on synthetic encrypted snapshots, including remote
+image/style loading and blocked inline/remote JavaScript; real-tenant HTML
+capture and selected repository-based restoration remain live acceptance gates.
 
 ## Subsequent implementation boundaries
 

@@ -76,7 +76,7 @@ func (c *Client) captureSample(ctx context.Context, mailbox, folder, dir string,
 	}
 	b := &Bundle{Version: 1, Tenant: c.auth.tenant, Application: c.auth.app, SourceMailbox: mailbox, SourceFolder: folder, Captured: time.Now().UTC(), SourceUser: user, FolderName: folderName}
 	if user != "" {
-		b.Version = 2
+		b.Version = 3
 	}
 	for i, it := range exported {
 		raw, e := base64.StdEncoding.DecodeString(it.Data)
@@ -136,13 +136,13 @@ func loadBundle(load func(string, int64) ([]byte, error)) (*Bundle, [][]byte, er
 	var b Bundle
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.DisallowUnknownFields()
-	if d.Decode(&b) != nil || (b.Version != 1 && b.Version != 2) || !guidRE.MatchString(b.Tenant) || !guidRE.MatchString(b.Application) || b.SourceMailbox == "" || b.SourceFolder == "" || b.Captured.IsZero() || len(b.Items) < 1 || len(b.Items) > MaxSample {
+	if d.Decode(&b) != nil || (b.Version != 1 && b.Version != 2 && b.Version != 3) || !guidRE.MatchString(b.Tenant) || !guidRE.MatchString(b.Application) || b.SourceMailbox == "" || b.SourceFolder == "" || b.Captured.IsZero() || len(b.Items) < 1 || len(b.Items) > MaxSample {
 		return nil, nil, errors.New("invalid or unsupported native-mail sample manifest")
 	}
 	if d.Decode(new(any)) != io.EOF {
 		return nil, nil, errors.New("trailing data in sample manifest")
 	}
-	if b.Version == 2 && (!validUPN(b.SourceUser) || len(b.FolderName) > 8192) {
+	if b.Version >= 2 && (!validUPN(b.SourceUser) || len(b.FolderName) > 8192) {
 		return nil, nil, errors.New("invalid readable capture source")
 	}
 	var payloads [][]byte
@@ -152,8 +152,11 @@ func loadBundle(load func(string, int64) ([]byte, error)) (*Bundle, [][]byte, er
 		if it.File != fmt.Sprintf("%02d.fts", i+1) || it.ID == "" || it.ChangeKey == "" || seen[it.ID] || !strings.HasPrefix(it.Type, "IPM.Note") || it.Bytes <= 0 || it.Bytes > maxResponse {
 			return nil, nil, errors.New("invalid sample item metadata or path")
 		}
-		if (b.Version == 1 && it.Preview != nil) || (b.Version == 2 && !validPreview(it.Preview)) {
+		if (b.Version == 1 && it.Preview != nil) || (b.Version >= 2 && !validPreview(it.Preview)) {
 			return nil, nil, errors.New("invalid readable capture metadata")
+		}
+		if b.Version == 2 && it.Preview != nil && (it.Preview.HTMLAvailable || it.Preview.HTML != "" || it.Preview.HTMLTruncated) {
+			return nil, nil, errors.New("HTML previews require a version-3 capture")
 		}
 		seen[it.ID] = true
 		total += it.Bytes

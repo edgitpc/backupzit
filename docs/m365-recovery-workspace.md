@@ -11,7 +11,7 @@ implements a first mail workspace over dedicated encrypted test snapshots:
 account navigation, capture-time selection, searchable stored plain-text metadata,
 preview, multi-selection, reviewed one-use restore plans, cancellation and item
 outcomes. It is not yet a production console portal or a complete implementation
-of this contract. Attachment downloads, other workloads, full mailbox/folder
+of this contract. Attachment downloads and inline `cid:` images, other workloads, full mailbox/folder
 catalogs, console launchers/RBAC and large-scale capture remain to be implemented.
 See [the lab walkthrough](m365-native-lab.md#8-browse-a-captured-native-mail-sample).
 
@@ -46,9 +46,12 @@ See [the lab walkthrough](m365-native-lab.md#8-browse-a-captured-native-mail-sam
 - Mail rows show subject, sender, received/sent time, attachment indicator and
   read/unread state. Opening an item shows recipients, body and attachment list.
   Offer safe attachment download and supported previews.
-- HTML mail is sanitized, scripts are never executed, and remote images/content
-  are not loaded automatically. Signed/encrypted messages and unsupported
-  previews show an accurate explanation and available export actions.
+- HTML mail remains untrusted and is isolated from the portal in an opaque-origin
+  iframe, with scripts disabled by both its sandbox and server CSP. The operator
+  requested original formatting with remote images, styles and fonts enabled.
+  This preference does not grant mail content access to portal credentials, API
+  data or restore controls. Signed/encrypted messages and unsupported previews
+  show an accurate explanation and available export actions.
 - File rows show name, path, size, version/date and restore-point context for
   OneDrive and SharePoint. Calendar/contact views use appropriate event/person
   fields, not internal payload filenames.
@@ -60,7 +63,7 @@ See [the lab walkthrough](m365-native-lab.md#8-browse-a-captured-native-mail-sam
   with the same captured version as the native restore payload. Native extended
   properties use the same item ID/change key. A fallback Graph message-body read
   must prove exact returned item-ID and change-key equality with that native
-  version before its plain text can be committed. Failed compatibility is an
+  version before either its plain text or original HTML can be committed. Failed compatibility is an
   error, not permission to guess a mapping or search by subject/date. Other ID
   formats or MIME adapters need their own validated interoperability path. Do
   not parse or reconstruct opaque export data to fake a preview.

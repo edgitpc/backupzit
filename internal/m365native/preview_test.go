@@ -17,7 +17,7 @@ func TestReadableCaptureMatchesNativeVersionAndEncryptedArchive(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if b.Version != 2 || b.SourceUser != "source@example.test" || b.FolderName != "Test messages" {
+	if b.Version != 3 || b.SourceUser != "source@example.test" || b.FolderName != "Test messages" {
 		t.Fatal(b)
 	}
 	p := b.Items[0].Preview
@@ -250,5 +250,52 @@ func TestNativeBodyAvoidsUnnecessaryOutlookRead(t *testing.T) {
 	}
 	if x.bodyCalls != 0 {
 		t.Fatal("queried Outlook despite native body being available")
+	}
+}
+
+func TestReadableCaptureHTMLUsesTheNativeVersion(t *testing.T) {
+	x := newFakeExchange(t)
+	dir := filepath.Join(t.TempDir(), "sample")
+	b, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", dir, 2)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if b.Version != 3 || x.htmlCalls != 2 {
+		t.Fatal("HTML capture not performed")
+	}
+	for _, it := range b.Items {
+		if !it.Preview.HTMLAvailable || !strings.Contains(it.Preview.HTML, "<strong>Formatted message "+it.ID+"</strong>") {
+			t.Fatal("original HTML missing")
+		}
+	}
+	loaded, _, e := LoadBundle(dir)
+	if e != nil || loaded.Items[0].Preview.HTML != b.Items[0].Preview.HTML {
+		t.Fatal("HTML round trip", e)
+	}
+	b.Version = 2
+	raw, _ := json.Marshal(b)
+	_ = os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0600)
+	if _, _, e = LoadBundle(dir); e == nil {
+		t.Fatal("version-2 manifest accepted version-3 HTML")
+	}
+}
+
+func TestHTMLCaptureVersionAndSizeBound(t *testing.T) {
+	x := newFakeExchange(t)
+	x.previewFailure = "html-changed"
+	dir := filepath.Join(t.TempDir(), "sample")
+	if _, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", dir, 2); e == nil {
+		t.Fatal("accepted HTML from a different native version")
+	}
+	if _, e := os.Stat(filepath.Join(dir, "manifest.json")); !os.IsNotExist(e) {
+		t.Fatal("different-version HTML committed")
+	}
+	x.previewFailure = "html-long"
+	b, e := x.client.CaptureReadableSample(context.Background(), "source@example.test", "source-folder", filepath.Join(t.TempDir(), "sample"), 2)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !b.Items[0].Preview.HTMLTruncated || len(b.Items[0].Preview.HTML) > maxPreviewHTML {
+		t.Fatal("unbounded HTML capture")
 	}
 }

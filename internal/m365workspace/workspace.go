@@ -129,7 +129,7 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	out.Header().Set("Referrer-Policy", "no-referrer")
 	out.Header().Set("X-Content-Type-Options", "nosniff")
 	out.Header().Set("X-Frame-Options", "DENY")
-	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	expected, _ := url.Parse(w.opts.Origin)
 	if time.Now().After(w.expires) {
 		http.Error(out, "Workspace session expired; restart the lab command", http.StatusUnauthorized)
@@ -159,6 +159,9 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		out.Header().Set("Content-Type", kind)
 		_, _ = out.Write(raw)
 		return
+	case r.Method == "GET" && r.URL.Path == "/api/preview":
+		w.htmlPreview(out, r)
+		return
 	case r.Method == "POST" && r.URL.Path == "/login":
 		var body struct {
 			Token string `json:"token"`
@@ -172,6 +175,12 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(out, &http.Cookie{Name: "bz_native_workspace", Value: w.session, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 3600})
 		send(out, map[string]bool{"ok": true})
+		return
+	}
+	// Reject requests from opaque preview frames or other sites before reading
+	// session state. Preview tickets do not authorize any of these endpoints.
+	if strings.HasPrefix(r.URL.Path, "/api/") && r.Header.Get("Sec-Fetch-Site") != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		http.Error(out, "Cross-origin portal API access denied", http.StatusForbidden)
 		return
 	}
 	cookie, e := r.Cookie("bz_native_workspace")
@@ -192,7 +201,17 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			http.Error(out, "Restore point unavailable or integrity verification failed", http.StatusUnprocessableEntity)
 			return
 		}
-		send(out, sample)
+		previews := map[string]string{}
+		for i, it := range sample.Manifest.Items {
+			if it.Preview != nil && it.Preview.HTMLAvailable {
+				previews[it.ID] = w.previewURL(sample.Snapshot, i)
+				it.Preview.HTML = ""
+			}
+		}
+		send(out, struct {
+			*m365native.RepositorySample
+			HTMLPreviews map[string]string `json:"htmlPreviews"`
+		}{sample, previews})
 	case r.Method == "POST" && r.URL.Path == "/api/plan":
 		w.plan(out, r)
 	case r.Method == "POST" && r.URL.Path == "/api/restore":
@@ -286,7 +305,7 @@ func (w *Workspace) catalog(out http.ResponseWriter, r *http.Request) {
 		if folder == "" {
 			folder = "Captured mail folder"
 		}
-		list = append(list, catalogPoint{ID: point.ID, Captured: b.Captured, Tenant: b.Tenant, Mailbox: b.SourceMailbox, Account: name, Folder: folder, FolderID: b.SourceFolder, Items: len(b.Items), Readable: b.Version == 2, Available: true})
+		list = append(list, catalogPoint{ID: point.ID, Captured: b.Captured, Tenant: b.Tenant, Mailbox: b.SourceMailbox, Account: name, Folder: folder, FolderID: b.SourceFolder, Items: len(b.Items), Readable: b.Version >= 2, Available: true})
 	}
 	destinations := append([]string{}, w.opts.Destinations...)
 	send(out, map[string]any{"points": list, "csrf": w.csrf, "restoreEnabled": w.opts.Restore != nil, "destinations": destinations, "scope": "Captured mail samples only; no live mailbox queries"})

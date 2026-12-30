@@ -13,11 +13,13 @@ import (
 	"unicode/utf8"
 )
 
-const maxManifest = 4 << 20
+const maxManifest = 32 << 20
+const maxPreviewHTML = 256 << 10
 const maxPreviewBody = 128 << 10
 
 // MailPreview is captured from the SAME native mailbox item and changeKey as
-// its opaque payload. Body is plain text, never HTML. Missing properties remain
+// its opaque payload. Body is plain text; HTML is a separately captured, untrusted
+// representation and must never be inserted into the portal DOM. Missing fields remain
 // distinguishable from false/empty values. A Graph body fallback is accepted
 // only after exact response item-ID and change-key checks against the native item.
 type MailPreview struct {
@@ -33,6 +35,9 @@ type MailPreview struct {
 	Body           string     `json:"body,omitempty"`
 	BodyAvailable  bool       `json:"bodyAvailable"`
 	BodyTruncated  bool       `json:"bodyTruncated"`
+	HTML           string     `json:"html,omitempty"`
+	HTMLAvailable  bool       `json:"htmlAvailable,omitempty"`
+	HTMLTruncated  bool       `json:"htmlTruncated,omitempty"`
 }
 
 var previewProperties = []string{
@@ -51,7 +56,7 @@ func validUPN(s string) bool {
 	return len(s) < 512 && strings.Contains(s, "@") && !strings.ContainsAny(s, "/\\\r\n\x00 ")
 }
 func validPreview(p *MailPreview) bool {
-	if p == nil || len(p.Body) > maxPreviewBody || (!p.BodyAvailable && (p.Body != "" || p.BodyTruncated)) {
+	if p == nil || len(p.HTML) > maxPreviewHTML || !utf8.ValidString(p.HTML) || (!p.HTMLAvailable && (p.HTML != "" || p.HTMLTruncated)) || len(p.Body) > maxPreviewBody || (!p.BodyAvailable && (p.Body != "" || p.BodyTruncated)) {
 		return false
 	}
 	for _, s := range []string{p.Subject, p.SenderName, p.SenderAddress, p.To, p.CC} {
@@ -151,6 +156,19 @@ func (c *Client) mailPreview(ctx context.Context, mailbox, folder, user string, 
 		}
 		out.BodyTruncated = true
 	}
+	htmlBody, e := c.messageBodyFormat(ctx, user, item, "html")
+	if e != nil {
+		return nil, e
+	}
+	out.HTMLAvailable = true
+	out.HTML = htmlBody
+	if len(out.HTML) > maxPreviewHTML {
+		out.HTML = out.HTML[:maxPreviewHTML]
+		for !utf8.ValidString(out.HTML) {
+			out.HTML = out.HTML[:len(out.HTML)-1]
+		}
+		out.HTMLTruncated = true
+	}
 	if !validPreview(out) {
 		return nil, errors.New("mailbox preview exceeds metadata bounds")
 	}
@@ -194,6 +212,12 @@ func previewPropertyShape(s string) string {
 // deliberately no subject/date search or guessed ID conversion fallback.
 // https://learn.microsoft.com/en-us/graph/api/message-get?view=graph-rest-1.0
 func (c *Client) messageBody(ctx context.Context, user string, item Item) (string, error) {
+	return c.messageBodyFormat(ctx, user, item, "text")
+}
+func (c *Client) messageBodyFormat(ctx context.Context, user string, item Item, format string) (string, error) {
+	if format != "text" && format != "html" {
+		return "", errors.New("unsupported preview body representation")
+	}
 	if !validUPN(user) || item.ID == "" || item.ChangeKey == "" {
 		return "", errors.New("missing source identity for message body capture")
 	}
@@ -207,7 +231,7 @@ func (c *Client) messageBody(ctx context.Context, user string, item Item) (strin
 	}
 	query := url.Values{"$select": {"id,changeKey,body"}}
 	path := "/users/" + url.PathEscape(user) + "/messages/" + url.PathEscape(item.ID) + "?" + query.Encode()
-	headers := http.Header{"Prefer": {`outlook.body-content-type="text"`}}
+	headers := http.Header{"Prefer": {`outlook.body-content-type="` + format + `"`}}
 	if e := c.graphJSONHeaders(ctx, http.MethodGet, path, nil, &x, true, headers); e != nil {
 		return "", fmt.Errorf("read matching message body: %w", e)
 	}
@@ -217,8 +241,8 @@ func (c *Client) messageBody(ctx context.Context, user string, item Item) (strin
 	if x.Body == nil || x.Body.Content == nil {
 		return "", errors.New("Microsoft omitted the message body; no complete readable capture was saved")
 	}
-	if !strings.EqualFold(x.Body.ContentType, "text") {
-		return "", errors.New("Microsoft did not return the requested plain-text message body; no complete readable capture was saved")
+	if !strings.EqualFold(x.Body.ContentType, format) {
+		return "", fmt.Errorf("Microsoft did not return the requested %s message body; no complete readable capture was saved", format)
 	}
 	if !utf8.ValidString(*x.Body.Content) {
 		return "", errors.New("Microsoft returned an invalid message body encoding")

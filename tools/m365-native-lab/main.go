@@ -124,7 +124,15 @@ func run(args []string, out io.Writer) error {
 		bodies := 0
 		bodiesWithText := 0
 		truncated := 0
+		htmlBodies := 0
+		htmlTruncated := 0
 		for _, it := range v.Items {
+			if it.Preview != nil && it.Preview.HTMLAvailable {
+				htmlBodies++
+			}
+			if it.Preview != nil && it.Preview.HTMLTruncated {
+				htmlTruncated++
+			}
 			if it.Preview != nil && it.Preview.BodyAvailable {
 				bodies++
 				if strings.TrimSpace(it.Preview.Body) != "" {
@@ -135,7 +143,7 @@ func run(args []string, out io.Writer) error {
 				truncated++
 			}
 		}
-		return encode(map[string]any{"directory": *dir, "items": len(v.Items), "readableCatalog": true, "version": v.Version, "bodiesAvailable": bodies, "bodiesWithText": bodiesWithText, "bodiesTruncated": truncated})
+		return encode(map[string]any{"directory": *dir, "items": len(v.Items), "readableCatalog": true, "version": v.Version, "bodiesAvailable": bodies, "bodiesWithText": bodiesWithText, "bodiesTruncated": truncated, "htmlBodiesAvailable": htmlBodies, "htmlBodiesTruncated": htmlTruncated})
 	case "capture":
 		v, e := c.CaptureSample(ctx, *mailbox, *folder, *dir, *limit)
 		if e != nil {
