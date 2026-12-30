@@ -1,5 +1,6 @@
 // A deliberately separate lab executable. It never connects to the BackupZit
-// console/database, schedules a job, or opens an existing backup repository.
+// console/database or schedules jobs. Repository commands accept only the new
+// dedicated encrypted lab repositories created by repo-init.
 package main
 
 import (
@@ -34,6 +35,9 @@ func run(args []string, out io.Writer) error {
 	mailbox := f.String("mailbox", "", "native mailbox ID (folders, items, capture)")
 	folder := f.String("folder", "", "native mail folder ID (items, capture)")
 	dir := f.String("dir", "", "new capture directory, or existing bundle directory")
+	repository := f.String("repo", "", "dedicated native-mail test repository directory")
+	keyFile := f.String("key-file", "", "private repository key file, outside repository")
+	snapshot := f.String("snapshot", "", "full snapshot ID (latest for review only)")
 	limit := f.Int("limit", 3, "sample size, 1 to 20")
 	destination := f.String("destination", "", "destination user principal name (plan, restore)")
 	journal := f.String("journal", "", "new restore journal path")
@@ -49,15 +53,25 @@ func run(args []string, out io.Writer) error {
 	if command == "help" {
 		return usage(out)
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	ctx, timeout := context.WithTimeout(ctx, 15*time.Minute)
+	defer timeout()
+	if strings.HasPrefix(command, "repo-") {
+		return runRepositoryCommand(ctx, command, *repository, *keyFile, *snapshot, *dir, encode)
+	}
+	if *repository != "" && *dir != "" {
+		return errors.New("choose --repo or --dir, not both")
+	}
 	if command == "plan" {
 		if *destination == "" {
 			return errors.New("--destination is required")
 		}
-		b, _, e := m365native.LoadBundle(*dir)
+		b, selected, e := reviewSource(ctx, *dir, *repository, *keyFile, *snapshot)
 		if e != nil {
 			return e
 		}
-		return encode(map[string]any{"tenant": b.Tenant, "sourceMailbox": b.SourceMailbox, "destination": *destination, "items": len(b.Items), "writeMode": "create in a new BackupZit lab mail folder; existing items unchanged", "liveCalls": 0})
+		return encode(map[string]any{"tenant": b.Tenant, "sourceMailbox": b.SourceMailbox, "destination": *destination, "items": len(b.Items), "snapshot": selected, "encryptedRepository": *repository != "", "writeMode": "create in a new BackupZit lab mail folder; existing items unchanged", "liveCalls": 0})
 	}
 	switch command {
 	case "discover", "folders", "items", "capture", "restore":
@@ -76,10 +90,6 @@ func run(args []string, out io.Writer) error {
 		return e
 	}
 	defer c.Close()
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer cancel()
-	ctx, timeout := context.WithTimeout(ctx, 15*time.Minute)
-	defer timeout()
 	switch command {
 	case "discover":
 		id, e := c.PrimaryMailbox(ctx, *user)
@@ -106,7 +116,13 @@ func run(args []string, out io.Writer) error {
 		}
 		return encode(v)
 	case "restore":
-		v, e := c.RestoreSample(ctx, *dir, *destination, *journal)
+		var v m365native.RestoreResult
+		var e error
+		if *repository != "" {
+			v, e = c.RestoreRepository(ctx, *repository, *keyFile, *snapshot, *destination, *journal)
+		} else {
+			v, e = c.RestoreSample(ctx, *dir, *destination, *journal)
+		}
 		if enc := encode(v); enc != nil {
 			return enc
 		}
@@ -122,12 +138,20 @@ func usage(w io.Writer) error {
   items    --mailbox 'MBX:...' --folder 'native-folder-id' --limit 3
   capture  --mailbox 'MBX:...' --folder 'native-folder-id' --limit 3 --dir /new/sample
   plan     --dir /existing/sample --destination user@example.com
+  repo-init   --repo /new/test-repository --key-file /private/new-repository.key
+  repo-store  --dir /existing/sample --repo /test-repository --key-file /private/repository.key
+  repo-list   --repo /test-repository --key-file /private/repository.key
+  repo-verify --repo /test-repository --key-file /private/repository.key --snapshot latest
+  plan     --repo /test-repository --key-file /private/repository.key --snapshot latest --destination user@example.com
+  restore  --repo /test-repository --key-file /private/repository.key --snapshot FULL-SNAPSHOT-ID \
+           --destination user@example.com --journal /new/restore.jsonl --confirm-tenant TENANT-GUID --apply
   restore  --dir /existing/sample --destination user@example.com \
            --journal /new/restore.jsonl --confirm-tenant TENANT-GUID --apply
 
 Live commands use BACKUPZIT_LAB_TENANT, BACKUPZIT_LAB_APPLICATION,
 BACKUPZIT_LAB_CERTIFICATE and BACKUPZIT_LAB_PRIVATE_KEY (local PEM paths).
-Plan is offline. Capture is read-only in Microsoft 365. Restore creates new
+Repository commands and plans make no Microsoft calls. Capture is read-only in
+Microsoft 365. Restore creates new
 mail items using Graph Mailbox Import. It never sends mail or uses IMAP.
 No command activates Microsoft 365 Backup Storage or changes Entra permissions.`)
 	return e

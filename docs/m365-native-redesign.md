@@ -1,7 +1,8 @@
 # Microsoft 365 subsystem redesign
 
-Status: isolated feasibility implementation on upstream v0.85.0. No production
-server, agent, job, database migration, repository format or UI is changed.
+Status: isolated native-mail and encrypted-repository milestones on upstream
+v0.85.0. No production server, agent, job, database migration or UI is changed.
+The existing repository format is reused without modification.
 
 ## Product outcome
 
@@ -15,7 +16,7 @@ normal restore. Backups remain in the configured independent BackupZit storage.
 The existing encryption, chunking, deduplication, storage backends, scheduler,
 agent transport, retention and audit infrastructure remain the product base.
 The M365 collection, item catalog, credentials and recovery workflow are designed
-together. This is a new subsystem, not another layer on the discarded portal.
+together.
 
 ## First milestone: prove native mail transfer
 
@@ -63,9 +64,44 @@ inline images, and signed/encrypted examples where available. Confirm that no
 message was sent and no original item changed. Check large-message limits and
 throttling separately. Record unsupported cases explicitly.
 
-Until that test passes, this branch is a feasibility prototype. Do not deploy it
-as a replacement backup engine or describe it as a complete restore solution.
-The executable walkthrough is in [m365-native-lab.md](m365-native-lab.md).
+A live sample round trip was completed on 2026-12-30: three native mail exports
+were imported into a new folder, and the operator confirmed matching message
+properties and attachments. This is a limited acceptance result for that sample;
+large messages, signed/encrypted content, failures at scale and the other M365
+workloads remain unverified. No tenant, account or item identifiers are recorded
+here.
+
+This branch remains a development prototype, not a replacement production backup
+engine. The executable walkthrough is in [m365-native-lab.md](m365-native-lab.md).
+
+## Second milestone: encrypted repository integration
+
+The native lab can now initialize a separate local test repository, store the
+validated capture as a native-format snapshot, list/reopen/verify snapshots, and
+restore a pinned full snapshot ID directly from memory. It reuses existing
+content-defined chunking, deduplication, compression, AES-256-GCM encryption,
+repository locks and snapshot commit rules. No repository format change is made.
+
+A dedicated marker and matching repository ID prevent these lab commands from
+adopting ordinary existing repositories. Initialization requires a new directory
+and a new private recovery-key file outside it. All data is flushed before the
+snapshot is published. Recovery reads and validates the whole sample before
+contacting Microsoft and does not create decrypted temporary mail files.
+
+Repository init/store/list/verify and repository-based restore plans make no
+Microsoft calls. Actual restore still requires the lab's explicit apply,
+tenant confirmation and a new durable journal. `latest` is permitted for review;
+a mailbox write requires the full snapshot ID returned by the reviewed plan.
+
+Tests cover encrypted reopen/round-trip, content reuse across snapshots, private
+key handling, refusal to adopt existing repositories, failed pack writes not
+publishing snapshots, corrupted storage stopping before tenant writes, and
+restoring with the original capture unavailable. A live repository-based restore
+remains a separate acceptance step.
+
+The [recovery workspace contract](m365-recovery-workspace.md) defines the UI
+requirements: real stored-data navigation, timeline, search, preview, selection
+and direct tenant restore. This milestone does not implement that interface.
 
 ## Subsequent implementation boundaries
 
@@ -113,6 +149,7 @@ separate until a deliberate migration decision is made.
 
 ### Recovery workspace
 
+Meet the acceptance criteria in [m365-recovery-workspace.md](m365-recovery-workspace.md).
 Build the account/service tree, timeline, searchable item catalog, preview pane,
 selection basket, destination picker and restore progress on the same item model
 that capture writes. Keep API credentials, agents and transport details in setup

@@ -2,7 +2,8 @@
 
 This standalone test is the first milestone of the [M365 redesign](m365-native-redesign.md).
 It does not replace a server/agent binary, connect to the BackupZit database,
-start a backup job, or open any existing BackupZit repository. Run it on the
+start a backup job, or adopt an ordinary existing BackupZit repository. Repository
+commands accept only a dedicated new encrypted native-mail test repository. Run it on the
 isolated test machine. No service needs to be stopped or unmasked.
 
 ## 1. Build and verify
@@ -162,3 +163,75 @@ review, then the local sample/journal files when no longer needed. Removing an
 uploaded lab certificate revokes that credential for future tokens; existing
 access tokens may remain valid until expiry. Do not remove a production client
 secret or application permission without checking which jobs use it.
+
+
+## 7. Store and verify the sample in an encrypted test repository
+
+This second milestone reuses BackupZit's existing repository format. The commands
+below operate on local files only and make no Microsoft calls. Keep the existing
+capture until the encrypted-snapshot restore has passed its own acceptance test.
+
+Initialize a NEW test directory and a NEW private recovery-key file:
+
+```sh
+/root/backupzit-m365-native-lab repo-init \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key
+```
+
+The generated key is not printed. Its file is created with mode 0600, outside
+the repository. Retain that key securely: it is required to reopen the test
+repository. Existing directories or keys are refused; they are never overwritten.
+Do not add the marker manually to a production or other existing repository.
+
+Store the already validated sample:
+
+```sh
+/root/backupzit-m365-native-lab repo-store \
+  --dir /root/m365-native-sample \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key
+
+/root/backupzit-m365-native-lab repo-verify \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key \
+  --snapshot latest
+```
+
+Store returns the full snapshot ID and new/reused blob counts. Verification
+reopens the repository, decrypts and reads the complete selected capture, checks
+its schema, sizes and digests, and returns the verified item count and bytes.
+This verifies the selected native capture, not unrelated data in a repository.
+
+Running `repo-store` again on the identical sample creates another snapshot while
+reusing its content. `newBlobs` and `newBytes` should be zero on that second store;
+new encrypted snapshot metadata still occupies some storage. `repo-list` lists
+these snapshots. Its `files` count includes the capture manifest as well as the
+mail payload files.
+
+Review and restore an exact stored snapshot:
+
+```sh
+/root/backupzit-m365-native-lab plan \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key \
+  --snapshot FULL-SNAPSHOT-ID --destination 'target@example.com'
+
+/root/backupzit-m365-native-lab restore \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key \
+  --snapshot FULL-SNAPSHOT-ID --destination 'target@example.com' \
+  --journal /root/m365-native-restore-from-repository-1.jsonl \
+  --confirm-tenant "$BACKUPZIT_LAB_TENANT" --apply
+```
+
+The repository is read under a lock, and the entire sample is validated before
+any mailbox write. Decrypted payloads stay in memory instead of temporary files.
+`restore --repo` requires the full snapshot ID; `latest` and prefixes cannot
+silently change a reviewed source. The same new-folder behavior and per-item
+journal apply. Repeat the message-property/attachment comparison after this test.
+
+This adapter currently accepts a local repository directory only. Direct SMB and
+other backend configuration, scalable native capture, tenant credential
+management and the recovery portal are later integration milestones. The
+128 MiB / 20-item sample bounds still apply.

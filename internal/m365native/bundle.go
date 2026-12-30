@@ -99,7 +99,14 @@ func readPrivateFile(path string, limit int64) ([]byte, error) {
 
 // LoadBundle validates the entire sample before any restore write is possible.
 func LoadBundle(dir string) (*Bundle, [][]byte, error) {
-	raw, e := readPrivateFile(filepath.Join(dir, "manifest.json"), 1<<20)
+	return loadBundle(func(name string, limit int64) ([]byte, error) {
+		return readPrivateFile(filepath.Join(dir, name), limit)
+	})
+}
+
+// loadBundle applies the same validation to a local capture and repository data.
+func loadBundle(load func(string, int64) ([]byte, error)) (*Bundle, [][]byte, error) {
+	raw, e := load("manifest.json", 1<<20)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -124,7 +131,7 @@ func LoadBundle(dir string) (*Bundle, [][]byte, error) {
 		if total > maxResponse {
 			return nil, nil, errors.New("sample exceeds total lab size limit")
 		}
-		data, e := readPrivateFile(filepath.Join(dir, it.File), int64(it.Bytes))
+		data, e := load(it.File, int64(it.Bytes))
 		if e != nil {
 			return nil, nil, e
 		}
@@ -159,11 +166,18 @@ type journalEvent struct {
 // A failed/uncertain run keeps the folder for inspection; there is no cleanup
 // API that could delete tenant data.
 func (c *Client) RestoreSample(ctx context.Context, dir, destination, journalPath string) (result RestoreResult, err error) {
-	result.Destination, result.Journal = destination, journalPath
 	b, payloads, e := LoadBundle(dir)
 	if e != nil {
-		return result, e
+		return RestoreResult{Destination: destination, Journal: journalPath}, e
 	}
+	return c.restoreBundle(ctx, b, payloads, destination, journalPath)
+}
+
+// restoreBundle receives an already validated capture, in memory. Repository
+// restores use it without writing decrypted mail to a temporary directory.
+func (c *Client) restoreBundle(ctx context.Context, b *Bundle, payloads [][]byte, destination, journalPath string) (result RestoreResult, err error) {
+	result.Destination, result.Journal = destination, journalPath
+	var e error
 	if !strings.EqualFold(b.Tenant, c.auth.tenant) {
 		return result, errors.New("bundle tenant differs from the authenticated tenant")
 	}
