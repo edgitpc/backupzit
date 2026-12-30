@@ -39,6 +39,9 @@ var (
 // checkM365Job validates the tenant, the app and the accounts of a job.
 func (s *Store) checkM365Job(j *Job) error {
 	o := &j.Options
+	if o.M365NativeProfile != "" {
+		return s.checkNativeM365Job(j)
+	}
 	o.M365Tenant = strings.ToLower(strings.TrimSpace(o.M365Tenant))
 	o.M365Client = strings.ToLower(strings.TrimSpace(o.M365Client))
 	if !guidRE.MatchString(o.M365Tenant) && !domainRE.MatchString(o.M365Tenant) {
@@ -104,6 +107,7 @@ func (s *Store) checkM365Job(j *Job) error {
 
 // clearM365 removes Microsoft 365 settings from jobs of other kinds.
 func (o *JobOptions) clearM365() {
+	o.M365NativeProfile = ""
 	o.M365Tenant, o.M365Client, o.M365Secret, o.M365NoMail, o.M365NoOneDrive = "", "", "", false, false
 	o.M365Calendar, o.M365SharePoint, o.M365Sites = false, false, nil
 	o.M365ExcludeUsers, o.M365ExcludeSites, o.M365ExcludeOneDrive = nil, nil, nil
@@ -118,6 +122,8 @@ func m365RepoDir(tenant string) string {
 // jobRepoDir is where a job's backups are stored below its target.
 func (s *Store) jobRepoDir(ctx context.Context, j Job, a Agent) (string, error) {
 	switch {
+	case j.Kind == JobM365 && j.Options.M365NativeProfile != "":
+		return nativeM365RepoDir(j.Options.M365Tenant, j.ID), nil
 	case j.Kind == JobM365:
 		return m365RepoDir(j.Options.M365Tenant), nil
 	case j.Kind == JobVM && j.Options.HVCluster != "":
@@ -151,6 +157,9 @@ func (s *Server) addM365(ctx context.Context, run *Run, ar *api.Run) error {
 	j, err := s.store.GetJob(ctx, *run.JobID)
 	if err != nil || j.Kind != JobM365 {
 		return nil
+	}
+	if j.Options.M365NativeProfile != "" {
+		return s.addNativeM365(ctx, run, ar, j)
 	}
 	if a, err := s.store.GetAgent(ctx, run.AgentID); err == nil {
 		if min := m365MinVersion(j.Options); agentOlder(a, min) {
@@ -267,6 +276,9 @@ func (s *Server) m365Precheck(ctx context.Context, l *language, j Job) (note str
 	}
 	if err := s.store.checkM365Job(&j); err != nil {
 		return "", err
+	}
+	if j.Options.M365NativeProfile != "" {
+		return "The assigned agent verifies the native certificate profile at the start of the job.", nil
 	}
 	return s.checkM365Access(ctx, l, j)
 }

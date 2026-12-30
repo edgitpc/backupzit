@@ -203,12 +203,12 @@ transfer, file/attachment digest mismatch, upload credential isolation, retentio
 authenticated archived downloads and isolated HTML previews. They are not a
 substitute for the live acceptance matrix.
 
-## Remaining production integration
+## Remaining production acceptance and limits
 
-The following are **not implemented** by this test build: console-managed
-credential lifecycle, production agent job transport for the new engine,
-production scheduler/RBAC/audit integration, upgrade/migration controls, indexed
-cross-resource search, tenant-wide discovery and large-estate catalog pagination.
+The managed opt-in path is described below. Automatic Entra credential lifecycle,
+upgrade/migration controls, indexed cross-resource search, tenant-wide discovery
+and large-estate indexing remain unimplemented. Managed transport, scheduling,
+RBAC and audit still require database-backed end-to-end acceptance.
 The standalone workspace has one expiring owner session and a destination
 allowlist; it is not a multi-user restore service. The UI currently bounds the
 resource catalog at 5,000 points and a resource at 100,000 item descriptors / a
@@ -222,3 +222,102 @@ are not restored.
 
 These limitations must remain visible. This branch is not ready to replace
 production Microsoft 365 backups or to be submitted as a completed redesign.
+
+## Opt-in console/agent integration (managed test jobs)
+
+The branch now also includes an opt-in managed mode. It is separate from the
+standalone repository commands above. Both the console **and** the assigned
+agent must use matching builds from this branch. Existing jobs keep using their
+existing engine. Editing an existing job to switch engines is refused; create a
+new job with separate history. There is no automatic conversion of old backups.
+
+Install a private named profile on the assigned agent, next to its normal
+configuration in `m365-profiles/`, with directory mode 0700 and file mode 0600.
+On a standard Linux installation, an example path is
+`/etc/backupzit/m365-profiles/test-tenant.json`:
+
+```json
+{
+  "version": 1,
+  "tenant": "TENANT-GUID",
+  "application": "APPLICATION-GUID",
+  "certificate": "/private/cert.pem",
+  "privateKey": "/private/key.pem"
+}
+```
+
+The certificate/key remain agent-local. The console stores the **profile name**,
+tenant and application IDs, not the private key. The agent checks that both IDs
+match the profile before contacting Microsoft. Replacing the certificate/key in
+that same profile permits certificate rotation without changing the app or
+exposing a key through the console. Keep overlapping valid Entra certificates
+during rotation, validate a test capture, and then retire the previous one.
+
+Create a **new** Microsoft 365 console job on encrypted storage. Set Native
+certificate profile to `test-tenant`, enter the tenant/application IDs, and select
+explicit accounts and sites. Leave the client secret empty. Enabling or changing
+a profile requires the same commands permission and password/MFA confirmation
+used for privileged job setup. Existing schedules, per-job concurrency, run
+history, notifications, anomaly retention protection, retention and storage
+backends are reused. The agent must advertise `native_m365_v1` on its live poll;
+an older agent is refused rather than silently using the old engine. The
+repository namespace includes the native format, tenant and console job ID.
+
+Each completed managed run publishes one aggregate snapshot owning the complete
+resource trees. Temporary per-resource index snapshots are removed only after
+that aggregate is durable. Ordinary repository copying and pruning can follow
+all references without understanding a separate resource database. A partial
+capture carries forward the last good resource trees, records their actual
+capture times and skips retention. A new copy of an aggregate can be verified
+independently of the source repository.
+
+The job page's Microsoft 365 recovery portal opens inside the authenticated
+console. Every request goes through its normal restore permission and session
+checks. Plans are bound to an operator and exact stored point, selection and
+destination. Confirmation uses the console password, MFA code or fresh SSO
+session. The console queues a durable restore run on the source job's assigned
+agent; it does not request device-code authentication. The portal links to that
+run, waits for its result and reports file/attachment verification counts.
+Cancel asks the existing run queue to stop the selected restore. A browser or
+console-worker interruption does not automatically resubmit the restore.
+
+The date control and Older restore points button page console backup history in
+100-run batches. Resource capture times stay visible separately from a job's
+queue time. Source accounts and the captured SharePoint drive IDs form the
+initial destination allowlist. This initial managed portal operates on the
+source native job; a console launcher for browsing a copy job is not yet wired,
+although aggregate copy/read integrity is covered by repository tests.
+
+Managed integration still needs a disposable database/agent/tenant end-to-end
+acceptance run, including role downgrade, MFA, agent downgrade, restart,
+copy-target recovery and a real scheduled cycle. Do not replace production
+services or claim production acceptance from the isolated package tests.
+
+
+### Build and database acceptance commands
+
+Prepare both matching binaries without replacing installed services:
+
+```sh
+go build -o /root/backupzit-agent-native-test ./cmd/backupzit-agent
+go build -o /root/backupzit-server-native-test ./cmd/backupzit-server
+```
+
+Run the disposable database acceptance on the isolated test host, after reviewing
+its setup. The fixture starts its own temporary PostgreSQL, may download the
+embedded PostgreSQL runtime if absent, and uses temporary local storage. It does
+not connect to the production database, start a live agent or contact Microsoft:
+
+```sh
+BACKUPZIT_NATIVE_DB_ACCEPTANCE=1 go test ./internal/server \
+  -run '^TestNativeManagedDisposableDatabaseAcceptance$' -count=1 -v
+```
+
+The test checks encrypted target selection, stored profile references, refusal
+to switch an existing job's engine, native/legacy repository separation, live
+agent capability gating, the console launcher and unauthenticated access. A
+real scheduled backup/restore with the matching test binaries is a separate live
+acceptance step. The broader server suite was not completed here: automatic
+approval review blocked an existing test's cloud metadata endpoint access. The
+isolated new tests, template/catalog checks, builds and static analysis are the
+available local evidence.

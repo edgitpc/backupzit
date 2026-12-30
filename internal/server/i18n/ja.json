@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "この名前のコンソール アカウントは、ディレクトリの別のユーザーのものです。先に管理者が削除する必要があります",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "更新サービスから応答がありませんでした。「設定 → 更新」でこのバージョンを手動でインストールしてください。",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "このユーザーはコンソールに複数のアカウントを持ち、そのうち 1 つが無効です。不要なアカウントを管理者が削除する必要があります",
-  "a local account with this name exists": "この名前のローカル アカウントが既に存在します"
+  "a local account with this name exists": "この名前のローカル アカウントが既に存在します",
+  "Native certificate profile (experimental)": "ネイティブ証明書プロファイル（実験的）",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "新規ジョブのみ。プロファイルは割り当てられたエージェントに安全に保存します。従来のエンジンを使う場合は空欄にしてください。",
+  "Microsoft 365 recovery portal": "Microsoft 365 復元ポータル"
 }

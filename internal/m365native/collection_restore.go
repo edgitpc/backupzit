@@ -148,6 +148,13 @@ func (c *Client) RestoreCollection(ctx context.Context, dir, key, ref string, id
 	if e != nil {
 		return result, e
 	}
+	return c.restoreCollectionLocked(ctx, r, p, ids, destination, journalPath, progress)
+}
+func (c *Client) restoreCollectionLocked(ctx context.Context, r *repo.Repository, p *CollectionPoint, ids []string, destination, journalPath string, progress func(RestoreProgress)) (result CollectionRestoreResult, err error) {
+	result.Destination = destination
+	result.Journal = journalPath
+	ref := p.Snapshot
+	var e error
 	if p.Working {
 		return result, errors.New("in-progress checkpoint is not restorable")
 	}

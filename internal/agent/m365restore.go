@@ -20,6 +20,9 @@ import (
 // process: after a restart of the agent the restore is started again.
 func (a *Agent) m365Restore(ctx context.Context, run api.Run) api.RunResult {
 	src := run.M365Restore
+	if src != nil && src.NativeProfile != "" {
+		return a.nativeM365Restore(ctx, run)
+	}
 	if src == nil {
 		return failed(errors.New("the console sent no options for the restore into Microsoft 365"))
 	}

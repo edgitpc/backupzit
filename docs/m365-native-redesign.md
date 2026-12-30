@@ -4,8 +4,9 @@ Status: experimental resource collection and restore build; see
 [m365-collection-test.md](m365-collection-test.md) for the implemented paths,
 consolidated test procedure and outstanding production integration. The earlier
 milestone descriptions below document the native-mail, encrypted-repository and mail-workspace
-milestones on upstream v0.85.0. No production server, agent, job, database migration
-or production UI is changed.
+milestones on upstream v0.85.0. The branch now includes an opt-in console and
+agent path; legacy job defaults remain unchanged and no database migration is
+required. No running production installation has been changed.
 The existing repository format is reused without modification.
 
 ## Product outcome
@@ -244,3 +245,28 @@ exceptions before enabling it. Mail success does not imply those services work.
 - [Create native folder](https://learn.microsoft.com/en-us/graph/api/mailbox-post-folders?view=graph-rest-1.0)
 - [Import items](https://learn.microsoft.com/en-us/graph/import-exchange-mailbox-item)
 - [API scope and limitations](https://learn.microsoft.com/en-us/graph/api/resources/mailbox-import-export-api-overview?view=graph-rest-1.0)
+
+
+## Fourth milestone: opt-in managed console path
+
+Native test jobs can now use an agent-local named certificate profile and an
+independent per-job repository namespace. Engine changes on an existing job are
+refused. The live agent poll advertises support explicitly; older agents do not
+receive a native job as though it were a legacy backup. Each managed run commits
+one aggregate tree containing its resource catalogs and payload references, so
+copy, retention and prune preserve the complete point. Partial captures carry
+forward their last successful resource versions and skip retention.
+
+The console opens the recovery workspace through its normal session and restore
+permission middleware. A separate local portal token is not used in that mode.
+Plans are operator-bound, confirmation uses the existing password/MFA/fresh-SSO
+check, and the restore enters the durable run queue on the assigned source agent.
+Repository read retries cannot retry queue insertion. The interface links to the
+restore run and reports its acknowledgements and file/attachment checks. No
+certificate private key or Microsoft access token is sent to the console.
+
+Isolated tests cover credential profile boundaries, CSRF and step-up, actor
+binding, snapshot ownership across copying/pruning and static template checks.
+Database-backed acceptance is explicitly opt-in and remains unexecuted in this
+environment. See the consolidated guide for the complete verification gates and
+limits; this does not establish production readiness.

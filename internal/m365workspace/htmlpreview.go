@@ -23,7 +23,7 @@ func (w *Workspace) previewTicket(snapshot string, index int) string {
 }
 func (w *Workspace) previewURL(snapshot string, index int) string {
 	q := url.Values{"snapshot": {snapshot}, "item": {strconv.Itoa(index)}, "ticket": {w.previewTicket(snapshot, index)}}
-	return "/api/preview?" + q.Encode()
+	return w.opts.Prefix + "/api/preview?" + q.Encode()
 }
 func (w *Workspace) htmlPreview(out http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -41,7 +41,13 @@ func (w *Workspace) htmlPreview(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	preview := sample.Manifest.Items[index].Preview
-	if w.opts.Collections {
+	if w.opts.Data != nil {
+		var v *ItemPreview
+		v, e = w.opts.Data.Preview(r.Context(), snapshot, sample.Manifest.Items[index].ID)
+		if e == nil {
+			preview = v.Preview
+		}
+	} else if w.opts.Collections {
 		preview, e = m365native.LoadCollectionPreview(r.Context(), w.opts.Repository, w.opts.KeyFile, snapshot, sample.Manifest.Items[index].ID)
 		if e != nil {
 			http.Error(out, "Preview integrity failure", 422)

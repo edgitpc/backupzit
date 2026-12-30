@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "nalog u konzoli sa ovim imenom pripada drugoj osobi iz direktorijuma; administrator prvo mora da ga obriše",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "Servis za ažuriranje nije odgovorio. Instalirajte verziju ručno pod Podešavanja → Ažuriranja.",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "ova osoba ima više naloga u konzoli i jedan od njih je onemogućen; administrator mora da obriše onaj koji nije potreban",
-  "a local account with this name exists": "lokalni nalog sa ovim imenom već postoji"
+  "a local account with this name exists": "lokalni nalog sa ovim imenom već postoji",
+  "Native certificate profile (experimental)": "Изворни профил сертификата (експериментално)",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "Само нови послови; профил је приватно сачуван на додељеном агенту. Оставите празно за постојећи механизам.",
+  "Microsoft 365 recovery portal": "Портал за враћање Microsoft 365"
 }

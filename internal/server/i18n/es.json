@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "la cuenta de la consola con este nombre pertenece a otra persona del directorio; un administrador debe eliminarla primero",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "El servicio de actualización no respondió. Instale la versión a mano en Configuración → Actualizaciones.",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "esta persona tiene varias cuentas en la consola y una de ellas está deshabilitada; un administrador debe eliminar la que no se necesite",
-  "a local account with this name exists": "existe una cuenta local con este nombre"
+  "a local account with this name exists": "existe una cuenta local con este nombre",
+  "Native certificate profile (experimental)": "Perfil de certificado nativo (experimental)",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "Solo trabajos nuevos; el perfil se guarda de forma privada en el agente asignado. Dejar vacío para el motor existente.",
+  "Microsoft 365 recovery portal": "Portal de recuperación de Microsoft 365"
 }

@@ -44,6 +44,9 @@ const sessionCookie = "bz_session"
 
 // Server is the management console.
 type Server struct {
+	nativeWorkspaceMu sync.Mutex
+	nativeWorkspaces  map[string]*nativeWorkspaceEntry
+
 	// proxySeen is when a request from this machine last carried
 	// X-Forwarded-For while no reverse proxy is set (A20, unix seconds);
 	// proxyLogged when that was last logged.
@@ -576,6 +579,9 @@ func (s *Server) handler(main bool) http.Handler {
 	mux.HandleFunc("POST /jobs/{id}/edit", s.ui(PermJobs, s.handleJobEdit))
 	mux.HandleFunc("POST /jobs/m365-directory", s.ui(PermJobs, s.handleM365Directory))
 	mux.HandleFunc("POST /jobs/{id}/replica-start", s.ui(PermRestore, s.handleReplicaStart))
+	mux.HandleFunc("GET /jobs/{id}/m365-recovery", s.ui(PermRestore, s.handleNativeWorkspace))
+	mux.HandleFunc("GET /jobs/{id}/m365-recovery/{rest...}", s.ui(PermRestore, s.handleNativeWorkspace))
+	mux.HandleFunc("POST /jobs/{id}/m365-recovery/{rest...}", s.ui(PermRestore, s.handleNativeWorkspace))
 	mux.HandleFunc("GET /restore", s.ui(PermRestore, s.handleRestoreWizard))
 	mux.HandleFunc("GET /runs", s.ui(PermView, s.handleRuns))
 	mux.HandleFunc("GET /runs/{id}", s.ui(PermView, s.handleRun))
@@ -1837,6 +1843,11 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request, user string) 
 	if err != nil {
 		s.serverError(w, err)
 		return
+	}
+	if run.JobID != nil {
+		if j, e := s.store.GetJob(r.Context(), *run.JobID); e == nil && j.Kind == JobM365 && j.Options.M365NativeProfile != "" {
+			data["NativeM365Job"] = j.ID
+		}
 	}
 	for k, v := range map[string]any{"BackupStats": backupStats, "RestoreStats": restoreStats, "CopyStats": copyStats, "TestStats": testStats,
 		"CopyOfFiles": s.store.copyOfFiles(r.Context(), run), "CopyOfSystem": s.store.copyOfSystem(r.Context(), run), "Image": imageDetails(run),

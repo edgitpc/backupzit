@@ -31,6 +31,15 @@ func (w *Workspace) loadCollection(ctx context.Context, id string) (*m365native.
 	return &m365native.RepositorySample{Snapshot: p.Snapshot, Manifest: b}, nil
 }
 func (w *Workspace) collectionCatalog(out http.ResponseWriter, r *http.Request) {
+	if w.opts.Data != nil {
+		points, e := w.opts.Data.Catalog(r.Context())
+		if e != nil {
+			http.Error(out, "Managed restore catalog unavailable", 422)
+			return
+		}
+		send(out, map[string]any{"points": points, "csrf": w.csrf, "restoreEnabled": w.opts.Restore != nil, "destinations": append([]string{}, w.opts.Destinations...), "collections": true, "console": true, "scope": "Console-authorized managed restore points; per-resource capture times remain visible."})
+		return
+	}
 	points, e := m365native.CollectionCatalog(r.Context(), w.opts.Repository, w.opts.KeyFile)
 	if e != nil {
 		http.Error(out, "Resource catalog unavailable or damaged", 422)
@@ -67,6 +76,20 @@ func (w *Workspace) collectionItem(out http.ResponseWriter, r *http.Request) {
 	}
 	if index < 0 {
 		http.NotFound(out, r)
+		return
+	}
+	if w.opts.Data != nil {
+		v, err := w.opts.Data.Preview(r.Context(), ref, id)
+		if err != nil {
+			http.Error(out, "Captured preview unavailable", 422)
+			return
+		}
+		html := ""
+		if v.Preview != nil && v.Preview.HTMLAvailable {
+			html = w.previewURL(ref, index)
+			v.Preview.HTML = ""
+		}
+		send(out, map[string]any{"preview": v.Preview, "htmlURL": html, "attachments": v.Attachments, "downloadable": v.Downloadable})
 		return
 	}
 	preview, e := m365native.LoadCollectionPreview(r.Context(), w.opts.Repository, w.opts.KeyFile, ref, id)
@@ -119,6 +142,10 @@ func (w *Workspace) collectionDownload(out http.ResponseWriter, r *http.Request)
 	}
 	if !fullID(ref) {
 		http.Error(out, "Select a full restore point", 400)
+		return
+	}
+	if w.opts.Data != nil {
+		w.providerDownload(out, r, ref, id, index)
 		return
 	}
 	p, e := m365native.LoadCollectionPoint(r.Context(), w.opts.Repository, w.opts.KeyFile, ref)

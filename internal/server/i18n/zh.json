@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "使用此名称的控制台帐户属于目录中的另一个人；必须先由管理员将其删除",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "更新服务没有响应。请在“设置 → 更新”中手动安装该版本。",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "此人在控制台中有多个帐户，其中一个已被禁用；必须由管理员删除不需要的那个",
-  "a local account with this name exists": "已存在使用此名称的本地帐户"
+  "a local account with this name exists": "已存在使用此名称的本地帐户",
+  "Native certificate profile (experimental)": "原生证书配置（实验性）",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "仅适用于新任务；配置安全地保存在指定代理上。留空则使用现有引擎。",
+  "Microsoft 365 recovery portal": "Microsoft 365 恢复门户"
 }

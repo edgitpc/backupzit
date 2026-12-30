@@ -29,6 +29,12 @@ var assets embed.FS
 
 type RestoreFunc func(context.Context, string, []string, string, string, func(m365native.RestoreProgress)) (m365native.RestoreResult, error)
 type Options struct {
+	Data    *DataSource
+	Actor   ConsoleActor
+	Prefix  string
+	Confirm func(*http.Request, string, string) error
+	Cancel  func(context.Context, string) error
+
 	Repository, KeyFile string
 	Collections         bool // opt-in resource engine; legacy sample mode remains unchanged
 	// Origin must be the exact loopback listener origin, e.g. http://127.0.0.1:8787.
@@ -60,6 +66,7 @@ type restorePlan struct {
 	Count       int       `json:"count"`
 	Expires     time.Time `json:"expires"`
 	Mode        string    `json:"mode"`
+	Actor       string    `json:"-"`
 	Used        bool      `json:"-"`
 }
 type itemOutcome struct {
@@ -68,6 +75,7 @@ type itemOutcome struct {
 	ImportedID string `json:"importedId,omitempty"`
 }
 type restoreRun struct {
+	ConsoleRun          int64         `json:"consoleRun,omitempty"`
 	ID                  string        `json:"id"`
 	Snapshot            string        `json:"snapshot"`
 	Destination         string        `json:"destination"`
@@ -98,10 +106,10 @@ func fullID(s string) bool {
 
 func New(opts Options) (*Workspace, error) {
 	u, e := url.Parse(opts.Origin)
-	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	if e != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (opts.Actor == nil && (u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "")) || (opts.Actor != nil && (opts.Data == nil || opts.Confirm == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "")) {
 		return nil, errors.New("workspace requires an exact http://127.0.0.1:PORT origin; use an SSH tunnel")
 	}
-	if len(opts.LoginToken) < 32 {
+	if opts.Actor == nil && len(opts.LoginToken) < 32 {
 		return nil, errors.New("workspace needs a random login token of at least 32 characters")
 	}
 	if opts.Restore != nil {
@@ -109,7 +117,7 @@ func New(opts Options) (*Workspace, error) {
 			return nil, errors.New("restore requires a tenant and explicit destination allowlist")
 		}
 		st, e := os.Lstat(opts.JournalDirectory)
-		if e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0077 != 0 {
+		if opts.Data == nil && (e != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0077 != 0) {
 			return nil, errors.New("restore journal directory must be a private real directory")
 		}
 	}
@@ -148,6 +156,9 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/":
 		raw, _ := assets.ReadFile("index.html")
+		if w.opts.Prefix != "" {
+			raw = []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), `href="/workspace.css"`, `href="`+w.opts.Prefix+`/workspace.css"`), `src="/workspace.js"`, `src="`+w.opts.Prefix+`/workspace.js"`))
+		}
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = out.Write(raw)
 		return
@@ -165,6 +176,10 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		w.htmlPreview(out, r)
 		return
 	case r.Method == "POST" && r.URL.Path == "/login":
+		if w.opts.Actor != nil {
+			http.NotFound(out, r)
+			return
+		}
 		var body struct {
 			Token string `json:"token"`
 		}
@@ -186,7 +201,11 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cookie, e := r.Cookie("bz_native_workspace")
-	if e != nil || !equal(cookie.Value, w.session) {
+	actor := ""
+	if w.opts.Actor != nil {
+		actor = w.opts.Actor(r)
+	}
+	if (w.opts.Actor != nil && actor == "") || (w.opts.Actor == nil && (e != nil || !equal(cookie.Value, w.session))) {
 		http.Error(out, "Sign in with the workspace token", http.StatusUnauthorized)
 		return
 	}
@@ -236,6 +255,12 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			http.Error(out, "No active restore", http.StatusConflict)
 			return
 		}
+		if w.opts.Cancel != nil {
+			if err := w.opts.Cancel(r.Context(), run.Journal); err != nil {
+				http.Error(out, "Cancellation could not be recorded", 409)
+				return
+			}
+		}
 		run.cancel()
 		send(out, map[string]bool{"cancellationRequested": true})
 	case r.Method == "GET" && r.URL.Path == "/api/run":
@@ -269,13 +294,17 @@ func (w *Workspace) load(ctx context.Context, id string) (*m365native.Repository
 	if !fullID(id) {
 		return nil, errors.New("select a full snapshot ID")
 	}
+	if w.opts.Data != nil {
+		return w.opts.Data.Load(ctx, id)
+	}
 	if w.opts.Collections {
 		return w.loadCollection(ctx, id)
 	}
 	return m365native.LoadRepositorySample(ctx, w.opts.Repository, w.opts.KeyFile, id)
 }
 
-type catalogPoint struct {
+type PointSummary struct {
+	PageTime  time.Time `json:"pageTime,omitempty"`
 	ID        string    `json:"snapshot"`
 	Service   string    `json:"service"`
 	Captured  time.Time `json:"captured"`
@@ -288,6 +317,8 @@ type catalogPoint struct {
 	Readable  bool      `json:"readable"`
 	Available bool      `json:"available"`
 }
+
+type catalogPoint = PointSummary
 
 func (w *Workspace) catalog(out http.ResponseWriter, r *http.Request) {
 	if w.opts.Collections {
@@ -367,7 +398,13 @@ func (w *Workspace) plan(out http.ResponseWriter, r *http.Request) {
 		seen[id] = true
 	}
 	if w.opts.Collections {
-		_, count, err := m365native.PlanCollectionRestore(r.Context(), w.opts.Repository, w.opts.KeyFile, body.Snapshot, body.Items)
+		count := 0
+		var err error
+		if w.opts.Data != nil {
+			count, err = w.opts.Data.Plan(r.Context(), body.Snapshot, body.Items, body.Destination)
+		} else {
+			_, count, err = m365native.PlanCollectionRestore(r.Context(), w.opts.Repository, w.opts.KeyFile, body.Snapshot, body.Items)
+		}
 		if err != nil {
 			http.Error(out, "Selected resource data failed validation", 422)
 			return
@@ -382,7 +419,11 @@ func (w *Workspace) plan(out http.ResponseWriter, r *http.Request) {
 		http.Error(out, "Cannot create plan", 500)
 		return
 	}
-	plan := &restorePlan{ID: id, Snapshot: body.Snapshot, Tenant: sample.Manifest.Tenant, Destination: body.Destination, Items: append([]string{}, body.Items...), Count: len(body.Items), Expires: time.Now().Add(10 * time.Minute), Mode: "Create messages in a new BackupZit lab folder; originals unchanged"}
+	owner := ""
+	if w.opts.Actor != nil {
+		owner = w.opts.Actor(r)
+	}
+	plan := &restorePlan{Actor: owner, ID: id, Snapshot: body.Snapshot, Tenant: sample.Manifest.Tenant, Destination: body.Destination, Items: append([]string{}, body.Items...), Count: len(body.Items), Expires: time.Now().Add(10 * time.Minute), Mode: "Create messages in a new BackupZit lab folder; originals unchanged"}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for id, p := range w.plans {
@@ -399,15 +440,27 @@ func (w *Workspace) plan(out http.ResponseWriter, r *http.Request) {
 }
 func (w *Workspace) restore(out http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Plan    string `json:"plan"`
-		Confirm bool   `json:"confirm"`
+		Plan     string `json:"plan"`
+		Confirm  bool   `json:"confirm"`
+		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if !decode(out, r, &body) {
 		return
 	}
+	if w.opts.Confirm != nil {
+		if err := w.opts.Confirm(r, body.Password, body.Code); err != nil {
+			http.Error(out, err.Error(), 403)
+			return
+		}
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	p := w.plans[body.Plan]
+	if p != nil && w.opts.Actor != nil && p.Actor != w.opts.Actor(r) {
+		http.Error(out, "Plan belongs to another operator", 403)
+		return
+	}
 	if !body.Confirm || p == nil || p.Used || time.Now().After(p.Expires) {
 		http.Error(out, "Plan missing, expired or already used; review again", http.StatusConflict)
 		return
@@ -440,6 +493,12 @@ func (w *Workspace) execute(ctx context.Context, p *restorePlan, run *restoreRun
 	update := func(ev m365native.RestoreProgress) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
+		if ev.Phase == "console-queued" {
+			run.ConsoleRun = ev.ConsoleRun
+		}
+		if ev.Phase == "verified-attachments-total" {
+			run.VerifiedAttachments = ev.VerifiedAttachments
+		}
 		if ev.FolderName != "" && ev.Phase == "folder-created" {
 			run.FolderName = ev.FolderName
 		}

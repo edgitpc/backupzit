@@ -469,3 +469,9 @@ func (s *Server) SetRepoVersionForTest(id int64, v string) { s.repoVersions.set(
 func CancelRequestsOfForTest(s *Store, ctx context.Context, id int64) error {
 	return s.cancelRequestsOf(ctx, id)
 }
+
+// NativeAPIRunForTest exercises the live-poll capability gate without executing
+// an agent or contacting Microsoft. The capability context is server-owned.
+func (s *Server) NativeAPIRunForTest(ctx context.Context, runID int64, capable bool) (*api.Run, error) {
+	return s.APIRun(context.WithValue(ctx, nativeM365CapabilityKey, capable), runID)
+}

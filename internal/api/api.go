@@ -93,10 +93,11 @@ type VMFinished struct {
 }
 
 type PollRequest struct {
-	Hostname string `json:"hostname"`
-	OS       string `json:"os"`
-	Arch     string `json:"arch"`
-	Version  string `json:"version"`
+	NativeM365V1 bool   `json:"native_m365_v1,omitempty"`
+	Hostname     string `json:"hostname"`
+	OS           string `json:"os"`
+	Arch         string `json:"arch"`
+	Version      string `json:"version"`
 	// Busy is true while the agent is executing a run; the server then
 	// assigns no new work.
 	Busy bool `json:"busy"`
@@ -735,11 +736,12 @@ type NASShare struct {
 
 // M365Source is a Microsoft 365 tenant read through an app registration.
 type M365Source struct {
-	Tenant   string `json:"tenant"`
-	Client   string `json:"client"`
-	Secret   string `json:"secret"`
-	Mail     bool   `json:"mail,omitempty"`
-	OneDrive bool   `json:"onedrive,omitempty"`
+	NativeProfile string `json:"native_profile,omitempty"`
+	Tenant        string `json:"tenant"`
+	Client        string `json:"client"`
+	Secret        string `json:"secret"`
+	Mail          bool   `json:"mail,omitempty"`
+	OneDrive      bool   `json:"onedrive,omitempty"`
 	// Calendar adds calendars and contacts; SharePoint the document
 	// libraries of Sites (none: every site).
 	Calendar   bool     `json:"calendar,omitempty"`
@@ -783,7 +785,9 @@ type M365Gone struct {
 
 // M365Restore are the options of a restore into Microsoft 365.
 type M365Restore struct {
-	Tenant string `json:"tenant"`
+	NativeProfile  string `json:"native_profile,omitempty"`
+	NativeResource string `json:"native_resource,omitempty"`
+	Tenant         string `json:"tenant"`
 	// Client is the application ID of the restore app registration: public,
 	// it has no secret.
 	Client string `json:"client"`

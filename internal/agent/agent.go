@@ -373,6 +373,7 @@ func (a *Agent) PollOnce(ctx context.Context) (time.Duration, error) {
 	host, osName, arch := hostInfo(a.version)
 	var resp api.PollResponse
 	req := api.PollRequest{Hostname: host, OS: osName, Arch: arch, Version: a.version, Busy: busy, Running: running, Parallel: true, IPs: localIPs(), Instance: a.instance, Progress: a.runProgress()}
+	req.NativeM365V1 = true
 	req.WantStatus = a.wantStatus()
 	req.ConfigurableVMBlocks = true
 	req.Runs, req.ReportsRuns = active, true

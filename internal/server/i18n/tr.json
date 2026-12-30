@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "bu ada sahip konsol hesabı dizindeki başka bir kişiye ait; önce bir yöneticinin onu silmesi gerekir",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "Güncelleme hizmeti yanıt vermedi. Sürümü Ayarlar → Güncellemeler altında elle kurun.",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "bu kişinin konsolda birden çok hesabı var ve bunlardan biri devre dışı; bir yöneticinin gerekmeyeni silmesi gerekir",
-  "a local account with this name exists": "bu ada sahip bir yerel hesap var"
+  "a local account with this name exists": "bu ada sahip bir yerel hesap var",
+  "Native certificate profile (experimental)": "Yerel sertifika profili (deneysel)",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "Yalnızca yeni işler; profil atanan ajan üzerinde özel olarak saklanır. Mevcut motor için boş bırakın.",
+  "Microsoft 365 recovery portal": "Microsoft 365 kurtarma portalı"
 }

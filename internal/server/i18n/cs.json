@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "účet konzole s tímto jménem patří jiné osobě v adresáři; správce ho musí nejprve smazat",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "Služba aktualizací neodpověděla. Nainstalujte verzi ručně v Nastavení → Aktualizace.",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "tato osoba má v konzoli několik účtů a jeden z nich je zakázaný; správce musí smazat ten, který není potřeba",
-  "a local account with this name exists": "místní účet s tímto jménem již existuje"
+  "a local account with this name exists": "místní účet s tímto jménem již existuje",
+  "Native certificate profile (experimental)": "Nativní profil certifikátu (experimentální)",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "Pouze nové úlohy; profil je uložen soukromě na přiřazeném agentovi. Pro stávající modul ponechte prázdné.",
+  "Microsoft 365 recovery portal": "Portál obnovy Microsoft 365"
 }

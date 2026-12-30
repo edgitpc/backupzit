@@ -82,12 +82,13 @@ type diskCollection struct {
 	Cursor string `json:"cursor,omitempty"`
 }
 type CollectionOutcome struct {
-	Resource Resource `json:"resource"`
-	Snapshot string   `json:"snapshot,omitempty"`
-	Items    int      `json:"items"`
-	Changed  int      `json:"changed"`
-	Deleted  int      `json:"deleted"`
-	Error    string   `json:"error,omitempty"`
+	BytesRead uint64   `json:"bytesRead"`
+	Resource  Resource `json:"resource"`
+	Snapshot  string   `json:"snapshot,omitempty"`
+	Items     int      `json:"items"`
+	Changed   int      `json:"changed"`
+	Deleted   int      `json:"deleted"`
+	Error     string   `json:"error,omitempty"`
 }
 type CollectionReport struct {
 	Started   time.Time           `json:"started"`
@@ -455,10 +456,14 @@ func loadCollection(ctx context.Context, r *repo.Repository, ref string) (*Colle
 	if !slices.Contains(sn.Tags, collectionTag) && !slices.Contains(sn.Tags, collectionWorkingTag) {
 		return nil, errors.New("not a resource snapshot")
 	}
-	if e = nativeBlobBound(r, repo.TreeBlob, sn.Tree, 32<<20); e != nil {
+	return loadCollectionTree(ctx, r, sn.Tree, sn.ID.String())
+}
+func loadCollectionTree(ctx context.Context, r *repo.Repository, treeID repo.ID, ref string) (*CollectionPoint, error) {
+	var e error
+	if e = nativeBlobBound(r, repo.TreeBlob, treeID, 32<<20); e != nil {
 		return nil, e
 	}
-	tree, e := r.LoadTree(ctx, sn.Tree)
+	tree, e := r.LoadTree(ctx, treeID)
 	if e != nil {
 		return nil, e
 	}
@@ -486,7 +491,7 @@ func loadCollection(ctx context.Context, r *repo.Repository, ref string) (*Colle
 	}
 	p := disk.CollectionPoint
 	p.Cursor = disk.Cursor
-	p.Snapshot = sn.ID.String()
+	p.Snapshot = ref
 	if p.Version != 1 || len(p.Items) > maxCollectionItems || !guidRE.MatchString(p.Tenant) || p.Resource.Key != resourceKey(p.Tenant, p.Job, p.Resource.Account, p.Resource.Service, p.Resource.ID) {
 		return nil, errors.New("invalid resource identity")
 	}
@@ -795,6 +800,12 @@ func (c *Client) collectResourceLocked(ctx context.Context, r *repo.Repository, 
 				return out, e
 			}
 			it.Preview = &MailPreview{Subject: it.Name}
+		}
+		out.BytesRead += it.Data.Size
+		for _, a := range it.Attachments {
+			if a.Data != nil {
+				out.BytesRead += a.Data.Size
+			}
 		}
 		current[it.ID] = it
 		processed++

@@ -1,5 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
+const basePath=new URL('.',document.currentScript.src).pathname.replace(/\/$/,'');
 let catalog = null, point = null, selected = new Set(), opened = '', account = '', currentPlan = null, runID = '';
 let loading = false, busy = false, requestVersion = 0;
 let runLabels = new Map();
@@ -10,7 +11,7 @@ const shortID = id => `${id.slice(0,12)}…`;
 async function api(path, body) {
  const options = {credentials:'same-origin',cache:'no-store'};
  if (body !== undefined) {options.method='POST';options.headers={'Content-Type':'application/json','X-Workspace-CSRF':catalog?.csrf || ''};options.body=JSON.stringify(body);}
- const response = await fetch(path,options);
+ const response = await fetch(basePath+path,options);
  if (!response.ok) {
   if (response.status===401 && path!=='/login') {$('app').hidden=true;$('login').hidden=false;}
   throw new Error(await response.text());
@@ -21,7 +22,8 @@ function node(tag,text,cls) {const n=document.createElement(tag);if(text!==undef
 function accountKey(p){return `${p.tenant}/${p.mailbox}`;}
 function messageLabel(item){return item.preview?.subject || (item.preview ? '(No subject)' : `Message ${item.file} — preview not captured`);}
 async function refresh(){
- const data=await api('/api/catalog');catalog=data;$('scope').textContent=data.scope;
+ const until=$('catalog-date').value;const query=until?'?before='+encodeURIComponent(new Date(until).toISOString()):'';
+ const data=await api('/api/catalog'+query);catalog=data;$('console-confirm').hidden=!data.console;$('catalog-date-label').hidden=!data.console;$('older-points').hidden=!data.console;$('scope').textContent=data.scope;
  if(data.collections){$('capture-note').textContent='Committed resource captures. Each folder or drive has its own recovery points; a job with failed resources is reported as partial.';$('workspace-footer').textContent='Data is read from the encrypted archive. Downloads verify archived file digests. HTML can load remote images and styles; JavaScript stays disabled.';}
  $('destination').replaceChildren();
  if (!data.restoreEnabled){$('destination').append(new Option('Tenant restore disabled',''));notice('Browse mode. Tenant writes are disabled for this workspace.');}
@@ -41,7 +43,7 @@ function renderAccount(){
  let points=accountPoints.filter(p=>(p.service||'Mail')===service);
  if(catalog.collections){const folders=new Map();for(const p of points)if(!folders.has(p.folderId))folders.set(p.folderId,p.folder);if(!folders.has(resourceFolder))resourceFolder=folders.keys().next().value||'';const nav=$('folders');nav.replaceChildren();for(const [id,name]of folders){const button=node('button',name,id===resourceFolder?'active':'');button.onclick=()=>{resourceFolder=id;++requestVersion;point=null;selected.clear();opened='';renderAccount();};nav.append(button);}points=points.filter(p=>p.folderId===resourceFolder);}
  const previous=point?.snapshot||'';$('point').replaceChildren(new Option('Choose a captured restore point',''));
- for(const p of points)$('point').append(new Option(`${stamp(p.captured)} · ${p.folder} · ${p.items} items · ${shortID(p.snapshot)}`,p.snapshot));
+ for(const p of points)$('point').append(new Option(`${stamp(p.pageTime||p.captured)} · ${p.folder} · ${p.items} items · ${shortID(p.snapshot)}`,p.snapshot));
  const damaged=catalog.points.filter(p=>!p.available).length;
  if(damaged)notice(`${damaged} restore point(s) could not be verified and are unavailable. Inspect repository integrity.`);
  if(previous&&points.some(p=>p.snapshot===previous)){$('point').value=previous;}
@@ -54,7 +56,7 @@ async function loadPoint(id){
  try{
   const data=await api(`/api/point?id=${encodeURIComponent(id)}`);
   if(version!==requestVersion)return;
-  point=data;notice('Restore point verified. Selection was cleared when the restore point changed.');
+  point=data;notice(data.manifest.retained?'This resource was not freshly captured in that run. Its previous successful capture is retained; check the captured time.':'Restore point verified. Selection was cleared when the restore point changed.');
  }catch(e){if(version===requestVersion)notice(e.message);}
  finally{if(version===requestVersion){loading=false;renderPoint();}}
 }
@@ -105,7 +107,7 @@ function showPreview(item){
  const dl=node('dl');
  for(const [k,v]of [['From',[p.senderName,p.senderAddress].filter(Boolean).join(' · ')||'Not captured'],['To',p.to||'Not captured'],['Cc',p.cc||'Not captured'],['Received',stamp(p.received)],['Sent',stamp(p.sent)],['State',p.read===undefined?'Not captured':p.read?'Read':'Unread']])dl.append(node('dt',k),node('dd',v));
  if(catalog?.collections&&point?.manifest.service!=='Mail')dl.replaceChildren();for(const [key,value]of Object.entries(p.details||{}))dl.append(node('dt',key),node('dd',value));pane.append(dl);
- if(catalog?.collections){const download=(label,index)=>{const a=node('a',label);const q=new URLSearchParams({snapshot:point.snapshot,item:item.id});if(index!==undefined)q.set('attachment',String(index));a.href='/api/download?'+q;a.download='';pane.append(a);pane.append(node('br'));};if(item.downloadable)download('Download captured file');for(const [index,a]of (item.attachments||[]).entries()){if(a.data)download(`${a.name} (${a.data.size||0} bytes)`,index);else pane.append(node('p',`${a.name}: ${a.kind}; included in native restore, separate download unavailable`,'muted'));}}else if(p.hasAttachments)pane.append(node('p','Attachments are included in the native restore payload. Listing and downloading individual attachments is not available yet.','muted'));
+ if(catalog?.collections){const download=(label,index)=>{const a=node('a',label);const q=new URLSearchParams({snapshot:point.snapshot,item:item.id});if(index!==undefined)q.set('attachment',String(index));a.href=basePath+'/api/download?'+q;a.download='';pane.append(a);pane.append(node('br'));};if(item.downloadable)download('Download captured file');for(const [index,a]of (item.attachments||[]).entries()){if(a.data)download(`${a.name} (${a.data.size||0} bytes)`,index);else pane.append(node('p',`${a.name}: ${a.kind}; included in native restore, separate download unavailable`,'muted'));}}else if(p.hasAttachments)pane.append(node('p','Attachments are included in the native restore payload. Listing and downloading individual attachments is not available yet.','muted'));
  const body=node('div',undefined,'message-body');
  const showText=()=>{body.replaceChildren(node('pre',p.bodyAvailable?(p.body||'(Empty plain-text body)'):'Plain-text body not available in this capture.','body-text'));if(p.bodyTruncated)body.append(node('p','Text preview truncated at the lab size limit.','muted'));};
  const htmlURL=point?.htmlPreviews?.[item.id];
@@ -139,13 +141,14 @@ $('review').onclick=async()=>{
 $('confirm').onclick=async()=>{
  if(!currentPlan||busy)return;busy=true;basket();$('confirm').disabled=true;
  try{
-  const run=await api('/api/restore',{plan:currentPlan.id,confirm:true});currentPlan=null;$('review-dialog').close();runID=run.id;runLabels=new Map((point?.manifest.items||[]).map(it=>[it.id,messageLabel(it)]));$('progress').hidden=false;pollRun();
+  const run=await api('/api/restore',{plan:currentPlan.id,confirm:true,password:$('confirm-password').value,code:$('confirm-code').value});currentPlan=null;$('confirm-password').value='';$('confirm-code').value='';$('review-dialog').close();runID=run.id;runLabels=new Map((point?.manifest.items||[]).map(it=>[it.id,messageLabel(it)]));$('progress').hidden=false;pollRun();
  }catch(e){notice(e.message);busy=false;basket();$('confirm').disabled=false;}
 };
 async function pollRun(){
  try{
   const run=await api(`/api/run?id=${encodeURIComponent(runID)}`);
-  $('run-state').textContent=run.status;$('cancel-run').disabled=run.status!=='running';
+  $('console-run').hidden=!run.consoleRun;if(run.consoleRun)$('console-run').href='/runs/'+run.consoleRun;
+ $('run-state').textContent=run.status;$('cancel-run').disabled=run.status!=='running';
   $('run-summary').textContent=`Selected ${run.selected} · Acknowledged ${run.acknowledged} · ${catalog?.collections?'File hashes verified':'Independently verified'} ${run.verified}${catalog?.collections?` · Attachment hashes verified ${run.verifiedAttachments||0}`:''}`;
   $('run-folder').textContent=run.folderName?`Destination: ${run.destination} / ${run.folderName}`:`Destination: ${run.destination}`;
   $('run-error').textContent=run.error||'';
@@ -156,3 +159,7 @@ async function pollRun(){
 // Do not auto-load a default point or issue any Microsoft requests on page open.
 
 $('cancel-run').onclick=async()=>{if(!runID)return;$('cancel-run').disabled=true;try{await api('/api/cancel',{id:runID});notice('Cancellation requested. Previously created items remain; inspect final outcomes before retrying.');}catch(e){notice(e.message);}};
+
+if(basePath){refresh().then(()=>{$('login').hidden=true;$('app').hidden=false;}).catch(e=>notice(e.message));}
+
+$('older-points').onclick=()=>{const times=(catalog?.points||[]).map(p=>new Date(p.pageTime||p.captured).getTime()).filter(Number.isFinite);if(!times.length)return;const d=new Date(Math.min(...times));d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('catalog-date').value=d.toISOString().slice(0,16);refresh().catch(e=>notice(e.message));};

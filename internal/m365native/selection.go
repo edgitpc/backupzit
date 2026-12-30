@@ -9,6 +9,7 @@ import (
 // RestoreProgress reports durable journal phases. "imported" means Microsoft
 // acknowledged the import, not independent fidelity verification.
 type RestoreProgress struct {
+	ConsoleRun          int64  `json:"consoleRun,omitempty"`
 	Phase               string `json:"phase"`
 	VerifiedAttachments int    `json:"verifiedAttachments,omitempty"`
 	SourceID            string `json:"sourceId,omitempty"`

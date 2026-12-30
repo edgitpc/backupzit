@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "het consoleaccount met deze naam hoort bij een andere persoon in de directory; een beheerder moet het eerst verwijderen",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "De updateservice gaf geen antwoord. Installeer de versie met de hand onder Instellingen → Updates.",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "deze persoon heeft meerdere accounts in de console en een daarvan is uitgeschakeld; een beheerder moet het account verwijderen dat niet nodig is",
-  "a local account with this name exists": "er bestaat al een lokaal account met deze naam"
+  "a local account with this name exists": "er bestaat al een lokaal account met deze naam",
+  "Native certificate profile (experimental)": "Oorspronkelijk certificaatprofiel (experimenteel)",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "Alleen nieuwe taken; het profiel staat beveiligd op de toegewezen agent. Laat leeg voor de bestaande engine.",
+  "Microsoft 365 recovery portal": "Microsoft 365-herstelportaal"
 }

@@ -85,11 +85,12 @@ type JobOptions struct {
 	NASPassword string `json:"nas_password,omitempty"`
 	// Microsoft 365 jobs: the app registration (directory and application
 	// ID, client secret stored encrypted) and what is backed up.
-	M365Tenant     string `json:"m365_tenant,omitempty"`
-	M365Client     string `json:"m365_client,omitempty"`
-	M365Secret     string `json:"m365_secret,omitempty"`
-	M365NoMail     bool   `json:"m365_no_mail,omitempty"`
-	M365NoOneDrive bool   `json:"m365_no_onedrive,omitempty"`
+	M365NativeProfile string `json:"m365_native_profile,omitempty"`
+	M365Tenant        string `json:"m365_tenant,omitempty"`
+	M365Client        string `json:"m365_client,omitempty"`
+	M365Secret        string `json:"m365_secret,omitempty"`
+	M365NoMail        bool   `json:"m365_no_mail,omitempty"`
+	M365NoOneDrive    bool   `json:"m365_no_onedrive,omitempty"`
 	// M365Calendar adds calendars and contacts; M365SharePoint the
 	// document libraries of M365Sites (none: every site of the tenant).
 	M365Calendar   bool     `json:"m365_calendar,omitempty"`
@@ -297,6 +298,9 @@ func (s *Store) UpdateJob(ctx context.Context, j Job) error {
 	old, err := s.GetJob(ctx, j.ID)
 	if err != nil {
 		return err
+	}
+	if (j.Options.M365NativeProfile != "") != (old.Options.M365NativeProfile != "") {
+		return errors.New("create a separate Microsoft 365 job to change backup engine; existing history is not migrated")
 	}
 	j.Kind, j.AgentID, j.TargetID, j.SourceJobID, j.VMwareHostID = old.Kind, old.AgentID, old.TargetID, old.SourceJobID, old.VMwareHostID
 	// The disk of an image job changes only by the disk choice of the edit
@@ -543,6 +547,10 @@ func optionsFromForm(r *http.Request, old JobOptions, canCommands bool) JobOptio
 		o.NASPassword = old.NASPassword // kept (encrypted)
 	}
 	if r.FormValue("m365_form") != "" {
+		o.M365NativeProfile = old.M365NativeProfile
+		if canCommands {
+			o.M365NativeProfile = strings.TrimSpace(r.FormValue("m365_native_profile"))
+		}
 		o.M365Tenant = strings.TrimSpace(r.FormValue("m365_tenant"))
 		o.M365Client = strings.TrimSpace(r.FormValue("m365_client"))
 		o.M365Secret = strings.TrimSpace(r.FormValue("m365_secret"))
@@ -565,11 +573,15 @@ func optionsFromForm(r *http.Request, old JobOptions, canCommands bool) JobOptio
 		} else {
 			o.m365PickNone.users = r.FormValue("m365_users_mode") == "list" && len(lines(r.FormValue("m365_users"))) == 0
 		}
+		if o.M365NativeProfile != "" {
+			o.M365ExcludeOneDrive = lines(r.FormValue("m365_native_no_onedrive"))
+		}
 		// An empty secret keeps the stored one for the same app.
 		if o.M365Secret == "" && strings.EqualFold(o.M365Tenant, old.M365Tenant) && strings.EqualFold(o.M365Client, old.M365Client) {
 			o.M365Secret = old.M365Secret
 		}
 	} else {
+		o.M365NativeProfile = old.M365NativeProfile
 		o.M365Tenant, o.M365Client, o.M365Secret, o.M365NoMail, o.M365NoOneDrive = old.M365Tenant, old.M365Client, old.M365Secret, old.M365NoMail, old.M365NoOneDrive
 		o.M365Calendar, o.M365SharePoint, o.M365Sites = old.M365Calendar, old.M365SharePoint, old.M365Sites
 		o.M365ExcludeUsers, o.M365ExcludeSites, o.M365ExcludeOneDrive = old.M365ExcludeUsers, old.M365ExcludeSites, old.M365ExcludeOneDrive
@@ -602,7 +614,8 @@ func canCommands(r *http.Request) bool { return currentUser(r).Can(string(PermSe
 // root / SYSTEM: the commands before and after the backup or the checks of
 // the boot test. Removing them, or saving them unchanged, is not a change.
 func commandsChanged(old, cur JobOptions) bool {
-	return (cur.PreCommand != "" && cur.PreCommand != old.PreCommand) ||
+	return (cur.M365NativeProfile != "" && cur.M365NativeProfile != old.M365NativeProfile) ||
+		(cur.PreCommand != "" && cur.PreCommand != old.PreCommand) ||
 		(cur.PostCommand != "" && cur.PostCommand != old.PostCommand) ||
 		(len(cur.BootChecks) > 0 && !slices.Equal(cur.BootChecks, old.BootChecks))
 }

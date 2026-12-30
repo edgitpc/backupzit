@@ -18,6 +18,9 @@ import (
 // not change are not downloaded again.
 func (a *Agent) m365Backup(ctx context.Context, run api.Run) api.RunResult {
 	src := run.M365
+	if src != nil && src.NativeProfile != "" {
+		return a.nativeM365Backup(ctx, run)
+	}
 	r, closeRepo, err := a.openRepo(ctx, run.Repository, true)
 	if err != nil {
 		return failed(fmt.Errorf("open repository: %w", err))

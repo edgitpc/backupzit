@@ -23,6 +23,7 @@ import (
 type ctxKey int
 
 const agentKey ctxKey = 1
+const nativeM365CapabilityKey ctxKey = 20
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -128,6 +129,7 @@ func (s *Server) handlePoll(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
+	r = r.WithContext(context.WithValue(r.Context(), nativeM365CapabilityKey, req.NativeM365V1))
 	// Without control characters before anything logs them (S27).
 	req.Hostname, req.OS, req.Arch, req.Version = clipAgentNames(req.Hostname, req.OS, req.Arch, req.Version)
 	ch, err := s.store.touchAgent(r.Context(), a.ID, req, remoteIP(r))

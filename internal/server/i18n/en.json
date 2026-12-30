@@ -38,5 +38,8 @@
   "this kind of job needs root, and the agent runs without it (user mode)": "this kind of job needs root, and the agent runs without it (user mode)",
   "in %d days": "in %d day|in %d days",
   "Reactivate %d restore points": "Reactivate %d restore point|Reactivate %d restore points",
-  "%d restore points reactivated: they can be restored again.": "%d restore point reactivated: it can be restored again.|%d restore points reactivated: they can be restored again."
+  "%d restore points reactivated: they can be restored again.": "%d restore point reactivated: it can be restored again.|%d restore points reactivated: they can be restored again.",
+  "Native certificate profile (experimental)": "Native certificate profile (experimental)",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.",
+  "Microsoft 365 recovery portal": "Microsoft 365 recovery portal"
 }

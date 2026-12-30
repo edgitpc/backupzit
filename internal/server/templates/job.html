@@ -6,6 +6,7 @@
 {{with $.Data.AcceptedVolume}}<div class="callout"><p>{{T "Backups of this job with up to %s of new data are not flagged for their amount: an administrator marked that as normal." (bytes (twice .))}}</p>{{if $.Me.Can "jobs"}}<form method="post" action="/jobs/{{$.Data.Job.ID}}/volume-reset" class="inline"><button class="secondary small">{{T "Flag large amounts again"}}</button></form>{{end}}</div>{{end}}
 {{if .GroupID}}<p class="callout tip">{{T "Part of the job for several agents"}} <a href="/job-groups/{{derefID .GroupID}}">{{deref .GroupName}}</a>: {{T "its folders, schedule and retention are changed there."}}</p>{{end}}
 <div class="actions">
+ {{if and .Options.M365NativeProfile ($.Me.Can "restore")}}<a class="btn secondary-link" href="/jobs/{{.ID}}/m365-recovery">{{T "Microsoft 365 recovery portal"}}</a>{{end}}
   {{if $.Me.Can "run"}}{{if $.Data.ChainedJobs}}<form method="post" action="/jobs/{{.ID}}/run" class="inline"><button>{{T "Run this job and the chained jobs"}}</button></form>
   <form method="post" action="/jobs/{{.ID}}/run" class="inline"><input type="hidden" name="chain" value="0"><button class="secondary">{{T "Run this job only"}}</button></form>{{else}}<form method="post" action="/jobs/{{.ID}}/run" class="inline"><button>{{if eq .Kind "copy"}}{{T "Copy now"}}{{else}}{{T "Run backup now"}}{{end}}</button></form>{{end}}
   <form method="post" action="/jobs/{{.ID}}/test" class="inline"><button class="secondary">{{template "icon" "check"}}{{T "Test restore"}}</button></form>

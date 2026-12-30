@@ -85,6 +85,14 @@ var errM365TenantUnknown = errors.New("the console does not know from which Micr
 // checkM365Restore checks the options of a restore of backup b into
 // Microsoft 365, cleans them and fills in the tenant.
 func (s *Store) checkM365Restore(ctx context.Context, b Run, agentID int64, o *api.M365Restore) error {
+	if o.NativeProfile != "" {
+		return s.checkNativeM365Restore(ctx, b, agentID, o)
+	}
+	if b.JobID != nil {
+		if j, e := s.GetJob(ctx, *b.JobID); e == nil && j.Options.M365NativeProfile != "" {
+			return errors.New("use the native Microsoft 365 recovery portal for this backup")
+		}
+	}
 	if !s.isM365Run(ctx, b) || b.SnapshotID == "" || (b.Kind != api.KindBackup && b.Kind != api.KindCopy) {
 		return errors.New("run has no Microsoft 365 backup")
 	}
@@ -182,6 +190,9 @@ func m365RestoreOptions(run Run) *api.M365Restore {
 
 // addM365Restore attaches the options for the agent.
 func (s *Server) addM365Restore(ctx context.Context, run *Run, ar *api.Run) error {
+	if o := m365RestoreOptions(*run); o != nil && o.NativeProfile != "" {
+		return s.addNativeM365Restore(ctx, run, ar, o)
+	}
 	if a, err := s.store.GetAgent(ctx, run.AgentID); err != nil {
 		return err
 	} else if agentOlder(a, minM365RestoreVersion) {

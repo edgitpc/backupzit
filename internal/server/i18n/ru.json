@@ -3290,5 +3290,8 @@
   "the console account with this name belongs to another person in the directory; an administrator must delete it first": "учётная запись консоли с этим именем принадлежит другому человеку в каталоге; сначала администратор должен её удалить",
   "The update service gave no answer. Install the version by hand under Settings → Updates.": "Служба обновлений не ответила. Установите версию вручную в разделе Настройки → Обновления.",
   "this person has several accounts in the console and one of them is disabled; an administrator must delete the one that is not needed": "у этого человека несколько учётных записей в консоли, и одна из них отключена; администратор должен удалить ту, которая не нужна",
-  "a local account with this name exists": "локальная учётная запись с этим именем уже существует"
+  "a local account with this name exists": "локальная учётная запись с этим именем уже существует",
+  "Native certificate profile (experimental)": "Собственный профиль сертификата (экспериментально)",
+  "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine.": "Только новые задания; профиль защищённо хранится на назначенном агенте. Оставьте пустым для прежнего механизма.",
+  "Microsoft 365 recovery portal": "Портал восстановления Microsoft 365"
 }
