@@ -68,9 +68,14 @@ func Backup(ctx context.Context, r *repo.Repository, opts BackupOptions) (*repo.
 			excl[id] = true
 		}
 		for _, g := range inv.Guests {
-			if g.Node == inv.Node && !excl[g.VMID] {
-				guests = append(guests, g)
+			if g.Node != inv.Node || excl[g.VMID] {
+				continue
 			}
+			if conf, _, _ := guestConf(g); reserved(conf) {
+				opts.Log("guest left out: a restore is creating it now", "vmid", g.VMID)
+				continue
+			}
+			guests = append(guests, g)
 		}
 	} else {
 		for _, id := range opts.VMIDs {
@@ -288,6 +293,9 @@ func backupGuestDisks(ctx context.Context, r *repo.Repository, stores map[string
 		return nil, nil, nil, err
 	}
 	conf := string(raw)
+	if reserved(conf) {
+		return nil, nil, nil, errors.New("a restore to this ID was not finished; there is nothing to back up yet")
+	}
 	disks, warns := configDisks(g.Type, conf)
 
 	running := guestRunning(ctx, g)
@@ -612,13 +620,28 @@ func openSnapshot(ctx context.Context, st storage, vol, volid, snap string) (*so
 		s := &source{path: dev}
 		s.cleanup = append(s.cleanup, func() { c, cancel := bg(); defer cancel(); _, _ = command(c, "rbd", "unmap", dev) })
 		return s, nil
-	default: // file based: qcow2 internal snapshot
+	default: // file based: qcow2 internal snapshot, or a file of its own
 		file, err := volumePath(ctx, volid)
 		if err != nil {
 			return nil, err
 		}
+		if own := chainSnapshot(file, snap); own != "" {
+			return nbdConnect(ctx, own, volumeFormat(vol), "")
+		}
 		return nbdConnect(ctx, file, volumeFormat(vol), snap)
 	}
+}
+
+// chainSnapshot is the file of a snapshot on a storage with "snapshots as
+// volume chains" (Proxmox VE 9): the disk goes on in a new file and the
+// snapshot is the old one beside it, renamed. It is "" for a snapshot inside
+// the disk's own file.
+func chainSnapshot(file, snap string) string {
+	own := filepath.Join(filepath.Dir(file), "snap-"+snap+"-"+filepath.Base(file))
+	if _, err := os.Stat(own); err != nil {
+		return ""
+	}
+	return own
 }
 
 // openLive opens a volume of a stopped guest.

@@ -74,7 +74,13 @@ type RunProgress struct {
 	First  bool       `json:"first,omitempty"`
 	// M365SignIn is the sign-in of a restore into Microsoft 365 (0.80).
 	M365SignIn *M365SignIn `json:"m365_sign_in,omitempty"`
+	// Path is the file or folder a backup works on now (0.86, #222), at most
+	// MaxProgressPath bytes.
+	Path string `json:"path,omitempty"`
 }
+
+// MaxProgressPath bounds RunProgress.Path.
+const MaxProgressPath = 1000
 
 // M365SignIn is what a restore into Microsoft 365 waits for: somebody enters
 // Code at URL before Until. Once done only Account is set, who signed in.
@@ -385,6 +391,9 @@ type TargetTest struct {
 	// VersioningError: whether the S3 bucket keeps versions could not be
 	// read (agents 0.71 and newer).
 	VersioningError string `json:"versioning_error,omitempty"`
+	// Unsigned: the connection to the SMB share is not signed (agents 0.86
+	// and newer).
+	Unsigned bool `json:"unsigned,omitempty"`
 }
 
 // RepoScan is the result of a repo-scan run.
@@ -796,6 +805,10 @@ type M365Restore struct {
 	Paths []string `json:"paths"`
 	// Destination is another account or SharePoint site ("": the original).
 	Destination string `json:"destination,omitempty"`
+	// Holders are the IDs of the accounts that have the addresses of the
+	// chosen mail now ("": none has it), as the console found them with the
+	// app of the backup (0.86). An address that is missing was not looked up.
+	Holders map[string]string `json:"holders,omitempty"`
 }
 
 // M365RestoreDetails are the Details of a KindM365Restore run.

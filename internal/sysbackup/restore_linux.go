@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/max-zit/backupzit/internal/repo"
@@ -64,6 +65,7 @@ type restoreJob struct {
 	res    *RestoreResult
 	dev    string // whole-disk device used for partitioning
 	loop   string // loop device we attached ("" if none)
+	tmp    string // private folder around mnt
 	mnt    string
 	mounts []string // mounted paths, in mount order
 	vgs    []string // activated volume groups
@@ -106,6 +108,7 @@ func Restore(ctx context.Context, r *repo.Repository, sn *repo.Snapshot, opts Re
 	}{
 		{"check target", j.checkTarget},
 		{"check volume groups", j.sameVG},
+		{"release target", j.releaseTarget},
 		{"partition", j.partition},
 		{"boot code", j.bootCode},
 		{"LVM", j.lvm},
@@ -160,10 +163,12 @@ func (j *restoreJob) pickDisk() error {
 // checkVGs refuses a restore, before anything is written, when a volume group
 // has a physical volume that this restore does not make: LVM would not create
 // the group. A physical volume without logical volumes has no group in backups
-// before 0.85; the metadata of the group names it.
+// before 0.85; the metadata of the group names it. Metadata that is not fully
+// understood is refused too: LVM could read more physical volumes in it.
 func (j *restoreJob) checkVGs() error {
 	for _, vg := range j.lay.VGs {
-		for _, pv := range physicalVolumes(vg.Config) {
+		pvs, bad := physicalVolumes(vg)
+		for _, pv := range pvs {
 			for n, p := range j.parts {
 				if p.Content == "lvm" && p.VG == "" && p.PVUUID == pv.id {
 					p.VG = vg.Name
@@ -177,7 +182,10 @@ func (j *restoreJob) checkVGs() error {
 			parts = append(parts, p)
 			used = used || p.Content == "lvm" && p.VG == vg.Name
 		}
-		if n := missingVolumes(vg, parts); used && n > 0 {
+		if used && bad != nil {
+			return fmt.Errorf("the metadata of the volume group %s in this backup is not understood (%w), so it cannot be created again; nothing was written; restore the files instead", vg.Name, bad)
+		}
+		if n, _ := missingVolumes(vg, parts); used && n > 0 {
 			return fmt.Errorf("the volume group %s also used another disk or partition (physical volumes: %d) that is not in this restore, so it cannot be created again; restore the files instead", vg.Name, n)
 		}
 	}
@@ -214,25 +222,34 @@ func (j *restoreJob) note(format string, args ...any) {
 
 // sameVG looks for a volume group of the backup that this machine has too, on
 // another disk than the target: LVM cannot have two of one name. It is asked
-// before anything is erased (#218: a Proxmox VE host is always "pve").
+// before anything is erased (#218: a Proxmox VE host is always "pve"). The same
+// goes for a physical volume with the ID of one in the backup: the commands of
+// the restore see only the target (lvmOnly) and would make a second one.
 func (j *restoreJob) sameVG() error {
-	used := map[string]bool{}
-	for _, p := range j.disk.Partitions {
+	used, ids := map[string]bool{}, map[string]bool{}
+	for _, p := range j.parts {
 		if p.Content == "lvm" && p.VG != "" {
-			used[p.VG] = true
+			used[p.VG], ids[p.PVUUID] = true, true
 		}
 	}
 	if len(used) == 0 {
 		return nil
 	}
-	out, err := j.run("pvs", "--noheadings", "--separator", "|", "-o", "pv_name,vg_name")
+	out, err := j.run("pvs", "--noheadings", "--separator", "|", "-o", "pv_name,vg_name,pv_uuid")
 	if err != nil {
 		return nil // looked at again before the volume group is made
 	}
 	for _, l := range strings.Split(out, "\n") {
-		pv, vg, _ := strings.Cut(strings.TrimSpace(l), "|")
-		if used[vg] && !onDisk(pv, j.dev) {
+		pv, rest, _ := strings.Cut(strings.TrimSpace(l), "|")
+		vg, id, _ := strings.Cut(rest, "|")
+		if onDisk(pv, j.dev) {
+			continue
+		}
+		if used[vg] {
 			return errSameVG(vg)
+		}
+		if id != "" && ids[id] {
+			return fmt.Errorf("%s of this machine has the same LVM ID as a physical volume in the backup (a copy of that disk?); restore on another machine, or boot an empty machine or VM from the Linux recovery ISO and restore there", pv)
 		}
 	}
 	return nil
@@ -309,6 +326,14 @@ func (j *restoreJob) checkTarget() error {
 			return err
 		}
 	} else {
+		if fi.Mode()&os.ModeDevice != 0 {
+			// A logical volume, multipath or RAID: the loop device made of it
+			// would hide who else uses it.
+			j.dev = t
+			if err := j.claimTarget(); err != nil {
+				return err
+			}
+		}
 		out, err := j.run("losetup", "--find", "--show", "--partscan", t)
 		if err != nil {
 			return err
@@ -459,7 +484,8 @@ func (j *restoreJob) minimumSize(p repo.SystemPartition) uint64 {
 		return p.Size
 	case "lvm":
 		for _, vg := range j.lay.VGs {
-			for _, pv := range physicalVolumes(vg.Config) {
+			pvs, _ := physicalVolumes(vg) // checkVGs refused what cannot be read
+			for _, pv := range pvs {
 				if pv.id == p.PVUUID && pv.need > 0 {
 					return min(p.Size, pv.need)
 				}
@@ -541,6 +567,73 @@ func (j *restoreJob) clearStarts() error {
 		}
 	}
 	return errors.Join(f.Sync(), f.Close())
+}
+
+// releaseTarget makes sure that nothing uses the target disk, before anything
+// is erased. The volume groups of the system that was on it are active as soon
+// as a machine (or the recovery medium) has started with the disk: they are
+// deactivated, or LVM would refuse the new partitions once the old ones are gone.
+func (j *restoreJob) releaseTarget() error {
+	out, err := j.run("pvs", "--noheadings", "--separator", "|", "-o", "pv_name,vg_uuid,vg_name")
+	if err != nil {
+		out = "" // no LVM here
+	}
+	// By ID: this machine can have another group of the same name ("pve").
+	type group struct {
+		name  string
+		pvs   []string // on the target
+		other bool     // physical volumes on other disks too
+	}
+	groups := map[string]*group{}
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.SplitN(strings.TrimSpace(l), "|", 3)
+		if len(f) != 3 || f[1] == "" || !strings.HasPrefix(f[0], "/") {
+			continue // in no group, or a missing volume ("[unknown]")
+		}
+		g := groups[f[1]]
+		if g == nil {
+			g = &group{name: f[2]}
+			groups[f[1]] = g
+		}
+		if onDisk(f[0], j.dev) || onDisk(f[0], j.opts.Target) {
+			g.pvs = append(g.pvs, f[0])
+		} else {
+			g.other = true
+		}
+	}
+	for _, g := range groups {
+		if len(g.pvs) == 0 {
+			continue
+		}
+		if g.other {
+			return fmt.Errorf("a volume group (%s) on %s also uses other disks of this machine; nothing was written; choose another disk", g.name, j.opts.Target)
+		}
+		// Only the volumes of the target are seen, so the name is clear.
+		if _, err := j.run("vgchange", "--config", lvmOnly(g.pvs), "-an", g.name); err != nil {
+			return fmt.Errorf("%s is in use (volume group %s): %w", j.opts.Target, g.name, err)
+		}
+	}
+	return j.claimTarget()
+}
+
+// claimTarget refuses a disk that something still uses (LVM, RAID, encryption,
+// a mount in another namespace): it cannot be opened exclusively. It is opened
+// for reading only, as udev looks for volume groups again after a disk was
+// open for writing.
+func (j *restoreJob) claimTarget() error {
+	for try := 0; ; try++ {
+		f, err := os.OpenFile(j.dev, os.O_RDONLY|syscall.O_EXCL, 0) // #nosec G304 -- the target disk
+		if err == nil {
+			return f.Close()
+		}
+		if !errors.Is(err, syscall.EBUSY) {
+			return err
+		}
+		if try == 10 {
+			return fmt.Errorf("%s is in use by something on this machine (LVM, RAID, encryption or a mount); nothing was written; choose another disk, or stop what uses it", j.opts.Target)
+		}
+		time.Sleep(300 * time.Millisecond) // udev looks at the disk after every change
+	}
 }
 
 func (j *restoreJob) partition() error {
@@ -677,6 +770,18 @@ func (j *restoreJob) bootCode() error {
 	return nil
 }
 
+// lvmRun runs an LVM command that sees only the physical volumes this restore
+// makes.
+func (j *restoreJob) lvmRun(name string, args ...string) (string, error) {
+	var devs []string
+	for _, n := range j.partNumbers() {
+		if j.parts[n].Content == "lvm" {
+			devs = append(devs, j.partDev(n))
+		}
+	}
+	return j.run(name, append([]string{"--config", lvmOnly(devs)}, args...)...)
+}
+
 func (j *restoreJob) lvm() error {
 	used := map[string]bool{}
 	for _, n := range j.partNumbers() {
@@ -688,6 +793,7 @@ func (j *restoreJob) lvm() error {
 		if !used[vg.Name] {
 			continue
 		}
+		// Asked of the whole machine, unlike everything below.
 		if out, err := j.run("vgs", "--noheadings", "-o", "vg_name", vg.Name); err == nil && strings.TrimSpace(out) != "" {
 			return errSameVG(vg.Name)
 		}
@@ -695,26 +801,28 @@ func (j *restoreJob) lvm() error {
 		if err != nil {
 			return err
 		}
-		_, _ = cfg.WriteString(vg.Config)
-		_ = cfg.Close()
 		defer os.Remove(cfg.Name())
+		_, err = cfg.WriteString(vg.Config)
+		if err := errors.Join(err, cfg.Close()); err != nil {
+			return err
+		}
 		for _, n := range j.partNumbers() {
 			p := j.parts[n]
 			if p.Content != "lvm" || p.VG != vg.Name {
 				continue
 			}
-			if _, err := j.run("pvcreate", "-ff", "-y", "--uuid", p.PVUUID, "--restorefile", cfg.Name(), j.partDev(n)); err != nil {
+			if _, err := j.lvmRun("pvcreate", "-ff", "-y", "--uuid", p.PVUUID, "--restorefile", cfg.Name(), j.partDev(n)); err != nil {
 				return err
 			}
 		}
-		if _, err := j.run("vgcfgrestore", "--force", "-f", cfg.Name(), vg.Name); err != nil {
+		if _, err := j.lvmRun("vgcfgrestore", "--force", "-f", cfg.Name(), vg.Name); err != nil {
 			return err
 		}
 		pools, err := j.dropThin(vg.Name)
 		if err != nil {
 			return err
 		}
-		if _, err := j.run("vgchange", "-ay", vg.Name); err != nil {
+		if _, err := j.lvmRun("vgchange", "-ay", vg.Name); err != nil {
 			return err
 		}
 		j.makeThin(vg.Name, pools)
@@ -750,13 +858,13 @@ func parseThin(out string) (pools []thinPool, volumes int) {
 // Proxmox VE host the disks of its VMs, #218), so the pool's own bookkeeping on
 // the new disk is empty or rubbish, and the volume group could not be used.
 func (j *restoreJob) dropThin(vg string) ([]thinPool, error) {
-	out, err := j.run("lvs", "--noheadings", "--nosuffix", "--units", "b", "--separator", "|", "-o", "lv_name,segtype,lv_size,lv_metadata_size,chunk_size", vg)
+	out, err := j.lvmRun("lvs", "--noheadings", "--nosuffix", "--units", "b", "--separator", "|", "-o", "lv_name,segtype,lv_size,lv_metadata_size,chunk_size", vg)
 	if err != nil {
 		return nil, err
 	}
 	pools, volumes := parseThin(out)
 	for _, p := range pools {
-		if _, err := j.run("lvremove", "-ff", "-y", vg+"/"+p.name); err != nil {
+		if _, err := j.lvmRun("lvremove", "-ff", "-y", vg+"/"+p.name); err != nil {
 			return nil, err
 		}
 	}
@@ -777,7 +885,7 @@ func (j *restoreJob) makeThin(vg string, pools []thinPool) {
 		if p.chunk != "" && p.chunk != "0" {
 			args = append(args, "--chunksize", p.chunk+"b")
 		}
-		if _, err := j.run("lvcreate", append(args, vg)...); err != nil {
+		if _, err := j.lvmRun("lvcreate", append(args, vg)...); err != nil {
 			j.note("the empty thin pool %s/%s could not be created again, create it by hand: %v", vg, p.name, err)
 		}
 	}
@@ -890,12 +998,20 @@ func (j *restoreJob) mkfs() error {
 	return nil
 }
 
+// mount mounts the new file systems on a folder inside a private one (0700,
+// root's): a mount hides the mode of the folder it is on, so mounted straight
+// on the private folder every local user could reach the restored files while
+// the restore runs. Setuid programs and device files of the backup get their
+// modes as always but do not work here.
 func (j *restoreJob) mount() error {
 	dir, err := os.MkdirTemp("", "backupzit-restore-")
 	if err != nil {
 		return err
 	}
-	j.mnt = dir
+	j.tmp, j.mnt = dir, filepath.Join(dir, "root")
+	if err := os.Mkdir(j.mnt, 0o700); err != nil {
+		return err
+	}
 	for _, fs := range j.lay.FileSystems { // sorted by mount point length
 		dev, ok := j.fsDev(fs.Device)
 		if !ok {
@@ -905,7 +1021,7 @@ func (j *restoreJob) mount() error {
 		if err := os.MkdirAll(mp, 0o755); err != nil { // #nosec G301 -- folder of restored or copied files, like the original
 			return err
 		}
-		if _, err := j.run("mount", "-t", fs.Type, dev, mp); err != nil {
+		if _, err := j.run("mount", "-t", fs.Type, "-o", "nosuid,nodev", dev, mp); err != nil {
 			return err
 		}
 		j.mounts = append(j.mounts, mp)
@@ -1065,11 +1181,12 @@ func (j *restoreJob) cleanup() {
 			_, _ = j.run("umount", "-l", j.mounts[i])
 		}
 	}
-	if j.mnt != "" {
-		_ = os.Remove(j.mnt) // empty once everything is unmounted
+	if j.tmp != "" { // empty once everything is unmounted
+		_ = os.Remove(j.mnt)
+		_ = os.Remove(j.tmp)
 	}
 	for _, vg := range j.vgs {
-		_, _ = j.run("vgchange", "-an", vg)
+		_, _ = j.lvmRun("vgchange", "-an", vg)
 	}
 	if j.loop != "" {
 		_, _ = j.run("losetup", "-d", j.loop)
