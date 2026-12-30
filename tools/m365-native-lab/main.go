@@ -81,7 +81,7 @@ func run(args []string, out io.Writer) error {
 		return encode(map[string]any{"tenant": b.Tenant, "sourceMailbox": b.SourceMailbox, "destination": *destination, "items": len(b.Items), "snapshot": selected, "encryptedRepository": *repository != "", "writeMode": "create in a new BackupZit lab mail folder; existing items unchanged", "liveCalls": 0})
 	}
 	switch command {
-	case "discover", "folders", "items", "capture", "capture-readable", "restore":
+	case "discover", "folders", "items", "capture", "capture-readable", "restore", "verify-attachments":
 	default:
 		return usage(out)
 	}
@@ -98,6 +98,12 @@ func run(args []string, out io.Writer) error {
 	}
 	defer c.Close()
 	switch command {
+	case "verify-attachments":
+		v, e := c.VerifyRepositoryAttachments(ctx, *repository, *keyFile, *snapshot, *journal)
+		if enc := encode(v); enc != nil {
+			return enc
+		}
+		return e
 	case "discover":
 		id, e := c.PrimaryMailbox(ctx, *user)
 		if e != nil {
@@ -174,6 +180,8 @@ func usage(w io.Writer) error {
   capture  --mailbox 'MBX:...' --folder 'native-folder-id' --limit 3 --dir /new/sample
   capture-readable --user user@example.com --folder 'native-folder-id' --limit 3 --dir /new/readable-sample
   portal --repo /test-repository --key-file /private/repository.key
+  verify-attachments --repo /test-repository --key-file /private/repository.key \
+           --snapshot FULL-SNAPSHOT-ID --journal /completed/restore.jsonl
   plan     --dir /existing/sample --destination user@example.com
   repo-init   --repo /new/test-repository --key-file /private/new-repository.key
   repo-store  --dir /existing/sample --repo /test-repository --key-file /private/repository.key

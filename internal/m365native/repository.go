@@ -404,5 +404,5 @@ func (c *Client) RestoreRepository(ctx context.Context, dir, keyFile, ref, desti
 	if e != nil {
 		return RestoreResult{}, e
 	}
-	return c.restoreBundle(ctx, sample.Manifest, sample.payloads, destination, journalPath)
+	return c.restoreBundleProgress(ctx, sample.Manifest, sample.payloads, destination, journalPath, ref, nil)
 }

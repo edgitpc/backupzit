@@ -46,6 +46,8 @@ type fakeExchange struct {
 	throttle                           bool
 	imported                           [][]byte
 	payloads                           map[string][]byte
+	verificationFailure                string
+	sourceVersionReads                 int
 }
 
 func makeCertificate(t *testing.T) (Config, *rsa.PrivateKey, []byte) {
@@ -144,6 +146,45 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 				box = targetBox
 			}
 			j(200, map[string]string{"primaryMailboxId": box})
+		case r.Method == "GET" && strings.HasSuffix(p, "/attachments"):
+			data := []byte("file attachment bytes\x00\xff")
+			if x.verificationFailure == "changed-bytes" && strings.Contains(p, "target@") {
+				data[0] ^= 1
+			}
+			var list []map[string]any
+			a := map[string]any{"@odata.type": "#microsoft.graph.fileAttachment", "id": "file1", "name": "test.bin", "contentType": "application/octet-stream", "isInline": false, "contentBytes": base64.StdEncoding.EncodeToString(data)}
+			if x.verificationFailure == "unsupported" {
+				a["@odata.type"] = "#microsoft.graph.itemAttachment"
+			}
+			if x.verificationFailure == "missing-bytes" {
+				delete(a, "contentBytes")
+			}
+			if x.verificationFailure != "no-files" {
+				list = append(list, a)
+			}
+			next := ""
+			if x.verificationFailure == "next-page" {
+				next = "https://evil.example/SECRET"
+			}
+			j(200, map[string]any{"value": list, "@odata.nextLink": next})
+		case r.Method == "GET" && strings.HasPrefix(p, "/v1.0/users/") && r.URL.Query().Get("$select") == "id,changeKey,parentFolderId":
+			id := p[strings.LastIndex(p, "/")+1:]
+			ck := "new-key"
+			parent := "outlook-folder-namespace"
+			if strings.Contains(p, "source@") {
+				ck = "ck1"
+				if id == "item2" {
+					ck = "ck2"
+				}
+				x.sourceVersionReads++
+				if x.verificationFailure == "source-changed" && x.sourceVersionReads > 1 {
+					ck = "changed"
+				}
+				if x.verificationFailure == "stale-source" {
+					ck = "stale"
+				}
+			}
+			j(200, map[string]string{"id": id, "changeKey": ck, "parentFolderId": parent})
 		case r.Method == "GET" && strings.HasPrefix(p, "/v1.0/users/") && strings.Contains(p, "/messages/"):
 			format := "text"
 			if r.Header.Get("Prefer") == `outlook.body-content-type="html"` {
@@ -256,6 +297,16 @@ func newFakeExchange(t *testing.T) *fakeExchange {
 			}
 			j(200, map[string]any{"id": id, "changeKey": ck, "singleValueExtendedProperties": props})
 		case r.Method == "GET" && strings.HasSuffix(p, "/items"):
+			if strings.Contains(p, "/"+targetBox+"/folders/created-folder/") {
+				var items []Item
+				for i := 0; i < x.imports; i++ {
+					if x.verificationFailure != "missing-target" {
+						items = append(items, Item{ID: fmt.Sprint("new-", i+1), ChangeKey: "new-key", Type: "IPM.Note"})
+					}
+				}
+				j(200, map[string]any{"value": items})
+				return
+			}
 			j(200, map[string]any{"value": []Item{{ID: "item1", ChangeKey: "ck1", Type: "IPM.Note", Size: 100}, {ID: "item2", ChangeKey: "ck2", Type: "IPM.Note.SMIME", Size: 150}}})
 		case r.Method == "POST" && p == root+sourceBox+"/exportItems":
 			var b struct {

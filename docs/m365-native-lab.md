@@ -396,3 +396,45 @@ Primary references:
 - [Plain-text body property](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagbody-canonical-property)
 - [Message flags](https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/pidtagmessageflags-canonical-property)
 - [Read a message and request a plain-text body](https://learn.microsoft.com/en-us/graph/api/message-get?view=graph-rest-1.0)
+
+## 9. Verify a real file attachment after a portal restore
+
+Use a message with an actual file attachment, not only externally hosted images.
+Capture it into a new snapshot, restore that exact point, and retain the portal's
+completed JSONL journal. Keep the source message unchanged during this test.
+
+```sh
+/root/backupzit-m365-native-lab verify-attachments \
+  --repo /root/m365-native-test-repository \
+  --key-file /root/m365-native-auth/repository.key \
+  --snapshot FULL-SNAPSHOT-ID \
+  --journal /root/m365-native-portal-journals/restore-EXACT-RUN-ID.jsonl
+```
+
+This command uses the same certificate environment and makes only read requests
+to Microsoft 365. It loads the exact encrypted snapshot and validates a private,
+completed journal containing the selected source IDs, acknowledged target IDs,
+confirmed native folder, snapshot and tenant. It confirms target membership using
+the native folder API, without assuming native and Outlook folder IDs match.
+
+The live source message must still have its captured change key. Source and
+restored message versions must remain stable throughout the reads. The command
+compares file attachment bytes with SHA-256, together with filename, MIME type,
+inline state, content ID and actual decoded length. IDs assigned to attachments
+by the mailbox and provider-reported object sizes are not compared. Duplicate
+filenames are matched as a multiset rather than collapsed into one file.
+
+The report contains counts, byte totals and a pass/fail result, not private file
+contents or names. A passing test with `regularFilesCompared` greater than zero
+establishes file-attachment recovery for that sample. Zero attachments cannot
+pass. Item/reference attachments, incomplete payloads, continuation pages,
+changed messages or mismatched hashes fail rather than being silently omitted.
+This lab checker is limited to 100 file attachments per message on one response
+page and 128 MiB of decoded data across both sides of the comparison.
+
+This is not full MAPI/message fidelity verification, a replacement for content
+review, or a change to the portal's verification counter. The separate CLI report
+records the scope of the file comparison. It cannot verify an old snapshot by
+substituting a source message that has changed since that snapshot.
+
+Reference: [List message attachments](https://learn.microsoft.com/en-us/graph/api/message-list-attachments?view=graph-rest-1.0).

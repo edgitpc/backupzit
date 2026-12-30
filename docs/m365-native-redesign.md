@@ -97,8 +97,9 @@ a mailbox write requires the full snapshot ID returned by the reviewed plan.
 Tests cover encrypted reopen/round-trip, content reuse across snapshots, private
 key handling, refusal to adopt existing repositories, failed pack writes not
 publishing snapshots, corrupted storage stopping before tenant writes, and
-restoring with the original capture unavailable. A live repository-based restore
-remains a separate acceptance step.
+restoring with the original capture unavailable. A subsequent single-message
+portal restore from an encrypted snapshot passed the operator's content check;
+the narrower live attachment test is still tracked separately.
 
 The [recovery workspace contract](m365-recovery-workspace.md) defines the UI
 requirements: real stored-data navigation, timeline, search, preview, selection
@@ -150,7 +151,19 @@ absent from the native properties. The next live test confirmed that the
 version-checked Graph fallback displays captured message text. Formatted HTML
 has passed browser checks on synthetic encrypted snapshots, including remote
 image/style loading and blocked inline/remote JavaScript; real-tenant HTML
-capture and selected repository-based restoration remain live acceptance gates.
+capture subsequently passed a live browse check for three messages, including
+formatted content, remote images and the text toggle. A single-message portal
+restore from the encrypted snapshot was acknowledged by Microsoft; the operator
+then confirmed the restored message's dates, addressing, body and formatting.
+These are limited sample results, not a production or full-fidelity certification.
+A real file-attachment hash comparison remains a separate acceptance gate.
+
+The read-only `verify-attachments` lab command now checks a completed journal
+against its exact encrypted snapshot and compares live source/restored file
+attachments using SHA-256. The source must still match its captured change key,
+and both messages must remain stable during verification. Unsupported attachment
+types, incomplete evidence, empty attachment sets and changed content cannot pass.
+The report is explicitly file-scoped and does not change portal counters.
 
 ## Subsequent implementation boundaries
 
