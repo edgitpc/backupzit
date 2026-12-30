@@ -17,6 +17,9 @@ func TestNativeManagedDisposableDatabaseAcceptance(t *testing.T) {
 	if os.Getenv("BACKUPZIT_NATIVE_DB_ACCEPTANCE") != "1" {
 		t.Skip("requires an explicitly requested disposable PostgreSQL acceptance run")
 	}
+	if os.Geteuid() == 0 {
+		t.Fatal("run this acceptance test as an unprivileged user: PostgreSQL initdb refuses root; use an isolated source copy as described in docs/m365-collection-test.md")
+	}
 	e := setup(t)
 	ctx := e.ctx
 	admin := newClient(t, e)

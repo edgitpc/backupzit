@@ -308,6 +308,23 @@ its setup. The fixture starts its own temporary PostgreSQL, may download the
 embedded PostgreSQL runtime if absent, and uses temporary local storage. It does
 not connect to the production database, start a live agent or contact Microsoft:
 
+PostgreSQL refuses to initialize under root. Run the test as an unprivileged
+user from a source directory that user owns. Do not loosen permissions on a
+root-owned checkout or use the system PostgreSQL data directory. For an existing
+`nikiforos` test account on a Debian test host, root can prepare an isolated copy:
+
+```sh
+acceptance_dir=$(mktemp -d /var/tmp/backupzit-native-acceptance.XXXXXX)
+git -C /root/backupzit-m365-native archive HEAD | tar -x -C "$acceptance_dir"
+chown -R "nikiforos:$(id -gn nikiforos)" "$acceptance_dir"
+runuser -u nikiforos -- bash -c '
+  cd "$1" && BACKUPZIT_NATIVE_DB_ACCEPTANCE=1 "$2" test ./internal/server \
+    -run "^TestNativeManagedDisposableDatabaseAcceptance$" -count=1 -v
+' _ "$acceptance_dir" "$(command -v go)"
+```
+
+Alternatively, from an existing user-owned checkout as that unprivileged user:
+
 ```sh
 BACKUPZIT_NATIVE_DB_ACCEPTANCE=1 go test ./internal/server \
   -run '^TestNativeManagedDisposableDatabaseAcceptance$' -count=1 -v
