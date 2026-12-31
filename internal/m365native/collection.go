@@ -92,6 +92,7 @@ type CollectionOutcome struct {
 	Error     string   `json:"error,omitempty"`
 }
 type CollectionReport struct {
+	Warnings  []DiscoveryIssue    `json:"warnings,omitempty"`
 	Started   time.Time           `json:"started"`
 	Finished  time.Time           `json:"finished"`
 	Status    string              `json:"status"`
@@ -152,7 +153,14 @@ func folderService(typ string) string {
 	}
 	return ""
 }
+
+// DiscoverResources is strict for diagnostics. Collection uses discoverResources
+// with a warning sink to tolerate an unavailable initial OneDrive listing.
 func (c *Client) DiscoverResources(ctx context.Context, j CollectionJob) ([]Resource, error) {
+	return c.discoverResources(ctx, j, nil)
+}
+
+func (c *Client) discoverResources(ctx context.Context, j CollectionJob, warn func(DiscoveryIssue)) ([]Resource, error) {
 	if e := j.Validate(); e != nil {
 		return nil, e
 	}
@@ -181,6 +189,11 @@ func (c *Client) DiscoverResources(ctx context.Context, j CollectionJob) ([]Reso
 		if slices.Contains(j.Services, "OneDrive") && !slices.ContainsFunc(j.NoOneDrive, func(s string) bool { return strings.EqualFold(s, user) }) {
 			ds, e := c.driveResources(ctx, "/users/"+url.PathEscape(user)+"/drives", user, "OneDrive")
 			if e != nil {
+				var unavailable *oneDriveUnavailable
+				if warn != nil && errors.As(e, &unavailable) {
+					warn(DiscoveryIssue{Scope: user, Service: "OneDrive", HTTPStatus: 404, Code: "ResourceNotFound", Error: "OneDrive unavailable; skipped for this run and will be checked again next run"})
+					continue
+				}
 				return nil, fmt.Errorf("discover OneDrive for %s: %w", user, e)
 			}
 			for _, r := range ds {
@@ -245,6 +258,13 @@ func (c *Client) scopedLink(current, next string) (string, error) {
 	}
 	return p, nil
 }
+
+// Only a missing initial account drive collection may be skipped. A 404 on a
+// continuation or on an already discovered drive must remain a capture error.
+type oneDriveUnavailable struct{ error }
+
+func (e *oneDriveUnavailable) Unwrap() error { return e.error }
+
 func (c *Client) driveResources(ctx context.Context, path, account, service string) ([]Resource, error) {
 	var out []Resource
 	seen := map[string]bool{}
@@ -262,6 +282,10 @@ func (c *Client) driveResources(ctx context.Context, path, account, service stri
 			Next string `json:"@odata.nextLink"`
 		}
 		if e := c.graphJSON(ctx, "GET", path, nil, &p, true); e != nil {
+			var api *APIError
+			if service == "OneDrive" && len(seen) == 1 && errors.As(e, &api) && api.Status == 404 && api.Code == "ResourceNotFound" {
+				return nil, &oneDriveUnavailable{e}
+			}
 			return nil, e
 		}
 		for _, d := range p.Value {
@@ -993,7 +1017,7 @@ func (c *Client) downloadDrive(ctx context.Context, drive, id, version string) (
 // partial explicitly. It never labels a failed resource as freshly protected.
 func (c *Client) CollectJob(ctx context.Context, dir, key string, j CollectionJob) (CollectionReport, error) {
 	out := CollectionReport{Started: time.Now().UTC(), Status: "failed"}
-	resources, e := c.DiscoverResources(ctx, j)
+	resources, e := c.discoverResources(ctx, j, func(w DiscoveryIssue) { out.Warnings = append(out.Warnings, w) })
 	if e != nil || len(resources) == 0 {
 		out.Status = "failed"
 		out.Finished = time.Now().UTC()
@@ -1039,6 +1063,9 @@ func (c *Client) CollectJob(ctx context.Context, dir, key string, j CollectionJo
 	workers.Wait()
 	out.Finished = time.Now().UTC()
 	out.Status = "success"
+	if len(out.Warnings) > 0 {
+		out.Status = "warning"
+	}
 	for _, v := range out.Resources {
 		if v.Error != "" {
 			out.Status = "partial"
@@ -1047,7 +1074,7 @@ func (c *Client) CollectJob(ctx context.Context, dir, key string, j CollectionJo
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
-	if out.Status != "success" {
+	if out.Status == "partial" {
 		return out, errors.New("one or more resources failed; inspect resource outcomes")
 	}
 	return out, nil

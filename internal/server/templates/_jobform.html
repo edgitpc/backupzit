@@ -208,7 +208,6 @@
 {{define "job_m365"}}{{$o := .J.Options}}
 <input type="hidden" name="m365_form" value="1">
 <script src="/static/m365-native.js" defer></script>
-<label data-native-m365-options {{if not $o.M365NativeProfile}}hidden{{end}}>{{T "Without OneDrive"}}<textarea name="m365_native_no_onedrive">{{join $o.M365ExcludeOneDrive "\n"}}</textarea></label>
 <label>{{T "Native certificate profile (experimental)"}} <small>{{T "New jobs only; profile installed privately on the assigned agent. Leave empty for the existing engine."}}</small><input name="m365_native_profile" value="{{$o.M365NativeProfile}}" {{if and .J.ID (not $o.M365NativeProfile)}}readonly{{end}} pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" autocomplete="off"></label>
 <p class="muted small">{{T "Needs an app registration in Microsoft Entra ID with Microsoft Graph application permissions (User.Read.All, Mail.Read, Files.Read.All; for calendars and contacts also Calendars.Read and Contacts.Read, for SharePoint Sites.Read.All) and admin consent — see"}} <a href="/docs/m365">{{T "Microsoft 365"}}</a>. {{T "The agent selected above downloads the data; it only needs internet access."}}</p>
 <div class="row">
@@ -230,6 +229,7 @@
   <label data-m365-mode="all">{{T "Without OneDrive"}} <small>{{T "one address per line; the OneDrive of these accounts is not backed up, their mail, calendars and contacts are (agents 0.80 and newer)"}}</small><textarea name="m365_onedrive_exclude">{{join $o.M365ExcludeOneDrive "\n"}}</textarea></label>
   <label class="check"><input type="radio" name="m365_users_mode" value="list" {{if $users}}checked{{end}}> {{T "Only these accounts"}}</label>
   <label data-m365-mode="list">{{T "Accounts"}} <small>{{T "one address per line, e.g. ana@contoso.com"}}</small><textarea name="m365_users">{{$users}}</textarea></label>
+  <label data-native-m365-options {{if not $o.M365NativeProfile}}hidden{{end}}>{{T "Without OneDrive"}} <small>{{T "one address per line; the OneDrive of these accounts is not backed up, their mail, calendars and contacts are (agents 0.80 and newer)"}}</small><textarea name="m365_native_no_onedrive">{{join $o.M365ExcludeOneDrive "\n"}}</textarea></label>
 </fieldset>
 <fieldset class="sched" data-m365-group="sites">
   <legend>{{T "SharePoint sites"}}</legend>

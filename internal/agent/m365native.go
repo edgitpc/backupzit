@@ -113,8 +113,15 @@ func (a *Agent) nativeM365Backup(ctx context.Context, run api.Run) api.RunResult
 	out := api.RunResult{Status: api.StatusSuccess, SnapshotID: v.Snapshot.ID.String(), Stats: stats, Details: details, Message: fmt.Sprintf("Native Microsoft 365: %d resources; %s", len(v.Report.Resources), v.Report.Status)}
 	if v.Report.Status != "success" {
 		out.Status = api.StatusWarning
-		out.Message += ". Failed resources retain their previous point; retention skipped"
-		return out
+		for _, w := range v.Report.Warnings {
+			out.Message += fmt.Sprintf(". %s for %s: %s", w.Service, w.Scope, w.Error)
+		}
+		if v.Report.Status == "partial" {
+			out.Message += ". Failed resources retain their previous point; retention skipped"
+			return out
+		}
+		// Unavailable drive warnings do not disable retention indefinitely: the
+		// aggregate still owns every previously captured resource tree.
 	}
 	_ = lock.Unlock()
 	return a.withRetention(ctx, r, run, out)

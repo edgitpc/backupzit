@@ -15,11 +15,21 @@ legacy repository format have not been replaced.
 | OneDrive | Whole-drive delta, streamed file bytes, stable ETag checks | New destination folder, upload sessions, independent re-download/SHA-256 |
 | SharePoint | Explicit site discovery and library drive delta | New folder in an explicitly allowed destination library, independent re-download/SHA-256 |
 
-Only explicitly configured users/sites/services are collected. A selected account
-without OneDrive must be explicitly placed in `noOneDrive`; lack of access is not
-silently treated as an empty drive. Discovery errors fail the run before resource
-collection. Once discovery succeeds, four resource workers continue independently;
-resource errors make the overall result `partial`.
+Only explicitly configured users/sites/services are collected. An initial account
+OneDrive listing returning HTTP 404 with code `ResourceNotFound` is skipped for
+that run with an account-specific warning. Mail, calendars, contacts, other
+accounts and SharePoint continue; the next run checks that OneDrive again without
+changing the job scope. This does not claim that the drive is empty or was never
+provisioned. Previously captured resources remain in the managed aggregate with
+their original capture times and `current: false`. Other discovery errors,
+including 401/403, SharePoint 404 and continuation-page errors, still fail discovery.
+A job finding no resources still fails rather than publishing an empty backup.
+Four resource workers continue independently after discovery; capture errors make
+the result `partial`. Unavailable-drive warnings produce a `warning` run and list
+the affected accounts in the run message and structured report. Normal retention
+still applies to these warning runs because each aggregate retains previous
+resource trees; partial capture failures continue to skip retention. Optional
+`noOneDrive` exclusions remain available for intentional scope choices.
 
 Resource catalogs, cursors, opaque exports, previews and file attachments are
 stored using the existing encrypted repository primitives. All referenced data
@@ -386,6 +396,7 @@ HTTP status and sanitized Microsoft error code. It makes no repository writes,
 captures no content and changes neither licensing nor access. Explicit
 `noOneDrive` exclusions are reported and honored. An empty list or a 404 is not
 a declaration that the resource never existed; verify access/provisioning before
-changing the backup scope. Normal backup discovery still fails on errors rather
-than silently omitting selected data. Its errors now name the discovery stage
-and selected account/site while retaining the typed API error.
+changing the backup scope. Diagnostics remain strict so they continue to show
+unavailable drives as issues. Backup collection tolerates only the initial
+OneDrive `404 ResourceNotFound` described above, with an explicit warning; all
+other discovery failures retain their scope and typed API error.

@@ -168,7 +168,7 @@ func (c *Client) CollectManaged(ctx context.Context, r *repo.Repository, j Colle
 	if e := CheckManagedRepository(ctx, r, c.Tenant(), j.Name, true); e != nil {
 		return out, e
 	}
-	resources, e := c.DiscoverResources(ctx, j)
+	resources, e := c.discoverResources(ctx, j, func(w DiscoveryIssue) { out.Report.Warnings = append(out.Report.Warnings, w) })
 	if e != nil {
 		return out, e
 	}
@@ -227,6 +227,9 @@ func (c *Client) CollectManaged(ctx context.Context, r *repo.Repository, j Colle
 	close(queue)
 	wg.Wait()
 	out.Report.Status = "success"
+	if len(out.Report.Warnings) > 0 {
+		out.Report.Status = "warning"
+	}
 	for i, v := range out.Report.Resources {
 		if v.Error != "" {
 			out.Report.Status = "partial"
