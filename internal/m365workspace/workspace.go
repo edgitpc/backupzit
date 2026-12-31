@@ -159,6 +159,9 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		if w.opts.Prefix != "" {
 			raw = []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), `href="/workspace.css"`, `href="`+w.opts.Prefix+`/workspace.css"`), `src="/workspace.js"`, `src="`+w.opts.Prefix+`/workspace.js"`))
 		}
+		if w.opts.Actor != nil {
+			raw = []byte(strings.ReplaceAll(string(raw), `id="back-to-console" href="/" hidden`, `id="back-to-console" href="/"`))
+		}
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = out.Write(raw)
 		return
