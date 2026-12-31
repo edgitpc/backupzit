@@ -352,3 +352,20 @@ acceptance step. The broader server suite was not completed here: automatic
 approval review blocked an existing test's cloud metadata endpoint access. The
 isolated new tests, template/catalog checks, builds and static analysis are the
 available local evidence.
+
+
+### Recovery layout verification
+
+The desktop workspace fits the browser viewport from 900 CSS pixels wide, with
+independent folder, message-list and preview scrolling. Toolbars and restore
+actions remain outside those scrolling panes. Message details are collapsed by
+default, attachment downloads wrap in a bounded strip, and the HTML/text body
+uses the remaining preview space. Narrow mobile layouts retain document
+scrolling rather than compressing three panes into an unusable width.
+
+Visual checks used synthetic data (35 folders, 150 messages, six attachments and
+a long HTML body), not tenant data. At 2560×1440, 1920×1080, 1280×800 and
+1024×768 the document fit the viewport in both dimensions, with the restore
+controls visible. At 390×844 no horizontal document overflow was present. The
+review dialog and expand/collapse metadata controls were also checked. These
+checks do not replace the live managed restore acceptance matrix above.

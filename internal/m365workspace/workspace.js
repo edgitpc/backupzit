@@ -130,6 +130,8 @@ function renderPoint(){
  const b=point?.manifest;
  $('point').disabled=loading||catalogLoading||!catalog?.points?.length;
  $('preview-label').textContent=mailView()?'MESSAGE PREVIEW':'ITEM PREVIEW';
+ $('search-label').textContent=mailView()?'Search captured messages':'Search captured items';
+ $('sort').setAttribute('aria-label',mailView()?'Sort messages':'Sort items');
  $('search').placeholder=mailView()?'Search subject, sender or recipients':'Search name or captured details';
  $('attachments-label').hidden=!mailView();
  $('sort').options?.[0]&&($('sort').options[0].textContent=mailView()?'Newest received':'Capture order');
@@ -137,11 +139,13 @@ function renderPoint(){
  if($('sort').options?.[2])$('sort').options[2].hidden=!mailView();
  if(!mailView()&&$('sort').value==='sender')$('sort').value='subject';
  $('point-time').textContent=b?stamp(b.capturedAt):(loading?'Verifying restore point…':'No restore point selected');
- $('point-id').textContent=point?`Snapshot ${point.snapshot}`:'';
- const unit=catalog?.collections?'items':'messages';$('point-count').textContent=`${b?.items.length||0} ${unit}`;if(catalog?.collections){$('item-column').textContent='Item';$('date-column').textContent=service==='Mail'?'Received':'Captured';}
+ $('point-id').textContent=point?`Snapshot ${shortID(point.snapshot)}`:'';
+ $('point-id').title=point?.snapshot||'';
+ const unit=mailView()?'messages':'items';$('point-count').textContent=`${b?.items.length||0} ${unit}`;if(catalog?.collections){$('item-column').textContent=mailView()?'Message':'Item';$('date-column').textContent=service==='Mail'?'Received':'Captured';}
  if(!catalog?.collections)$('folders').textContent=b?.folderName|| (b?'Captured mail folder':'Select a restore point');
  $('folder-title').textContent=b?.folderName||(catalog?.collections?service:'Mail');
  $('search-scope').textContent=catalog?.collections?'Search covers captured subject, sender and recipients in this folder. Bodies load when an item is opened.':!b?'Scope: choose a captured restore point.':b.version>=2?'Scope: captured messages in this point and folder. Body search covers stored plain text; some bodies may be missing or truncated.':'Scope: selected capture only. This older sample has no readable catalog; subject/body search is unavailable.';
+ $('search-scope').title=$('search-scope').textContent;
  $('search').disabled=!b||b.version<2;$('attachments').disabled=!b||b.version<2;
  $('search').value='';$('attachments').checked=false;currentPage=0;renderRows();showPreview(null);basket();
 }
@@ -182,20 +186,34 @@ function showPreview(item){
  if(!p){pane.append(node('p','The archived restore payload is available, but this item has no readable preview.','muted'));return;}
  const dl=node('dl');
  for(const [k,v]of [['From',[p.senderName,p.senderAddress].filter(Boolean).join(' · ')||'Not captured'],['To',p.to||'Not captured'],['Cc',p.cc||'Not captured'],['Received',stamp(p.received)],['Sent',stamp(p.sent)],['State',p.read===undefined?'Not captured':p.read?'Read':'Unread']])dl.append(node('dt',k),node('dd',v));
- if(catalog?.collections&&point?.manifest.service!=='Mail')dl.replaceChildren();for(const [key,value]of Object.entries(p.details||{}))dl.append(node('dt',key),node('dd',value));pane.append(dl);
- if(catalog?.collections){const download=(label,index)=>{const a=node('a',label);const q=new URLSearchParams({snapshot:point.snapshot,item:item.id});if(index!==undefined)q.set('attachment',String(index));a.href=basePath+'/api/download?'+q;a.download='';pane.append(a);pane.append(node('br'));};if(item.downloadable)download('Download captured file');for(const [index,a]of (item.attachments||[]).entries()){if(a.data)download(`${a.name} (${a.data.size||0} bytes)`,index);else pane.append(node('p',`${a.name}: ${a.kind}; included in native restore, separate download unavailable`,'muted'));}}else if(p.hasAttachments)pane.append(node('p','Attachments are included in the native restore payload. Listing and downloading individual attachments is not available yet.','muted'));
+ if(catalog?.collections&&point?.manifest.service!=='Mail')dl.replaceChildren();for(const [key,value]of Object.entries(p.details||{}))dl.append(node('dt',key),node('dd',value));
+ if(mailView()){
+  const details=node('details',undefined,'message-details');
+  const summary=node('summary',[p.senderName||p.senderAddress||'Sender not captured',p.received?stamp(p.received):''].filter(Boolean).join(' · ')+' · Details');
+  summary.title='Show sender, recipients, dates and read state';details.append(summary,dl);pane.append(details);
+ }else pane.append(dl);
+ if(catalog?.collections){
+  const downloads=node('div',undefined,'preview-downloads');
+  const download=(label,index)=>{const a=node('a',label);const q=new URLSearchParams({snapshot:point.snapshot,item:item.id});if(index!==undefined)q.set('attachment',String(index));a.href=basePath+'/api/download?'+q;a.download='';a.title=label;downloads.append(a);};
+  if(item.downloadable)download('Download captured file');
+  for(const [index,a]of (item.attachments||[]).entries()){
+   if(a.data)download(`${a.name} (${a.data.size||0} bytes)`,index);
+   else{const note=node('span',a.name,'muted');note.title=`${a.kind}; included in native restore, separate download unavailable`;downloads.append(note);}
+  }
+  if(downloads.children.length)pane.append(downloads);
+ }else if(p.hasAttachments)pane.append(node('p','Attachments are included in the native restore payload.','muted'));
  const body=node('div',undefined,'message-body');
  const showText=()=>{body.replaceChildren(node('pre',p.bodyAvailable?(p.body||'(Empty plain-text body)'):(mailView()?'Plain-text body not available in this capture.':'No inline content preview. Use the captured details and available download links.'),'body-text'));if(p.bodyTruncated)body.append(node('p','Text preview truncated at the lab size limit.','muted'));};
  const htmlURL=point?.htmlPreviews?.[item.id];
  if(p.htmlAvailable&&htmlURL){
   const controls=node('div',undefined,'preview-modes'),formatted=node('button','Formatted HTML','secondary active'),text=node('button','Plain text','secondary');formatted.type=text.type='button';
   const showHTML=()=>{body.replaceChildren();const frame=node('iframe');frame.title='Formatted message body';frame.className='html-body';frame.setAttribute('sandbox','');frame.referrerPolicy='no-referrer';frame.src=htmlURL;body.append(frame);if(p.htmlTruncated)body.append(node('p','HTML preview truncated at the lab size limit.','muted'));formatted.classList.add('active');text.classList.remove('active');};
-  formatted.onclick=showHTML;text.onclick=()=>{showText();text.classList.add('active');formatted.classList.remove('active');};controls.append(formatted,text);pane.append(controls,node('p','Remote images and styles are enabled. JavaScript is disabled; the message is isolated from the portal.','muted'));showHTML();
+  formatted.onclick=showHTML;text.onclick=()=>{showText();text.classList.add('active');formatted.classList.remove('active');};controls.append(formatted,text);const note=node('span','External images enabled','preview-note');note.title='Remote images and styles may load. JavaScript is disabled and the message is isolated from the portal.';controls.append(note);pane.append(controls);showHTML();
  }else{showText();if(mailView())pane.append(node('p','Formatted HTML is unavailable for this captured message.','muted'));}
  pane.append(body);
 }
 function basket(){
- $('selected-count').textContent=`${selected.size} ${catalog?.collections?'item':'message'}${selected.size===1?'':'s'} selected`;
+ $('selected-count').textContent=`${selected.size} ${itemWord()}${selected.size===1?'':'s'} selected`;
  $('clear').disabled=!selected.size||busy;$('review').disabled=!selected.size||busy||!catalog?.restoreEnabled||!point||!$('destination').value;
  const matches=matching();$('select-all').checked=!!matches.length&&matches.every(i=>selected.has(i.id));$('select-all').indeterminate=matches.some(i=>selected.has(i.id))&&!$('select-all').checked;
 }
