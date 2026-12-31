@@ -6,10 +6,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 class Element {
- constructor(tag) { this.tag=tag;this.children=[];this.value='';this.dataset={};this.classList={toggle(){},add(){},remove(){}}; }
+ constructor(tag) { this.tag=tag;this.children=[];this.value='';this.dataset={};this.listeners={};this.classList={toggle(){},add(){},remove(){}}; }
  append(...children) { this.children.push(...children); }
  replaceChildren(...children) { this.children=children;this.value=''; }
- addEventListener() {}
+ addEventListener(name,fn) { this.listeners[name]=fn; }
  setAttribute() {}
 }
 const elements=new Map();
@@ -26,10 +26,10 @@ const points=[
 const loads=[];const pending=new Map();const catalogReplies=[];const catalogQueries=[];
 const cursor="before=2026-12-31T02%3A03%3A10.123456Z&offset=100";
 const context=vm.createContext({console,URL,URLSearchParams,Set,Map,Date,encodeURIComponent,setTimeout,
- document:{currentScript:{src:'http://localhost/workspace.js'},getElementById:get,createElement:tag=>new Element(tag),querySelectorAll:()=>[]},
+ document:{currentScript:{src:'http://localhost/jobs/42/m365-recovery/workspace.js'},getElementById:get,createElement:tag=>new Element(tag),querySelectorAll:()=>[]},
  Option:class extends Element {constructor(label,value){super('option');this.textContent=label;this.value=value;}},
  fetch:async url=>{
-  const u=new URL(url,'http://localhost');
+  const u=new URL(url,'http://localhost');u.pathname=u.pathname.replace('/jobs/42/m365-recovery','');
   if(u.pathname==='/api/catalog'){catalogQueries.push(u.search.slice(1));return {ok:true,json:async()=>({points,next:cursor,collections:true,console:true,destinations:[],restoreEnabled:true,...(catalogReplies.shift()||{})})};}
   assert.equal(u.pathname,'/api/point');const id=u.searchParams.get('id');loads.push(id);
   if(pending.has(id))await pending.get(id).promise;
@@ -43,6 +43,7 @@ async function choose(id){get('point').value=id;get('point').onchange();await fl
 async function folder(name){const b=get('folders').children.find(b=>b.textContent===name);assert.ok(b,name);b.onclick();await flush();}
 (async()=>{
  await evaluate('refresh()');assert.equal(loads.length,0,'opening the portal must not pick a recovery point');
+ assert.equal(get('back-to-job').href,'/jobs/42');assert.equal(get('back-to-job').hidden,false);
  await choose('in-old');assert.equal(evaluate('point.snapshot'),'in-old');
  evaluate("selected.add('stale-item');currentPlan={id:'stale-plan'}");
  await folder('Sent');assert.equal(evaluate('point.snapshot'),'sent-old','folder switch must retain the older chosen backup');
@@ -53,6 +54,7 @@ async function folder(name){const b=get('folders').children.find(b=>b.textConten
  await folder('Inbox');assert.equal(evaluate('point.snapshot'),'in-old','missing folder must not lose the pin');
  get('services').children.find(b=>b.textContent==='Contacts').onclick();await flush();
  assert.equal(evaluate('point.snapshot'),'contacts-old','service navigation retains the pin');
+ assert.equal(get('preview-label').textContent,'ITEM PREVIEW');assert.equal(get('attachments-label').hidden,true);
  get('services').children.find(b=>b.textContent==='Mail').onclick();await flush();
  get('accounts').children.find(b=>b.dataset.account==='tenant/bob').onclick();await flush();
  assert.equal(evaluate('point.snapshot'),'bob-old','account navigation retains the pin');
@@ -84,5 +86,14 @@ async function folder(name){const b=get('folders').children.find(b=>b.textConten
  get('catalog-date').value='2020-01-01T12:00:00';await get('catalog-date').onchange();
  assert.equal(evaluate('point.snapshot'),'in-new','empty date filter preserves the current point');
  assert.equal(evaluate('catalogQuery'),'');assert.match(get('notice').textContent,/No restore points before that date/);
- console.log('PASS: recovery point pin, missing folders, explicit changes, service/account navigation, stale responses, precise paging, empty pages, newer/latest and date recovery');
+ get('confirm-password').value='secret';get('confirm-code').value='123456';evaluate("currentPlan={id:'old-plan'}");
+ get('review-dialog').listeners.close();assert.equal(get('confirm-password').value,'');assert.equal(get('confirm-code').value,'');assert.equal(evaluate('currentPlan'),null);
+ evaluate("runID='restore-42';busy=true;fetch=async()=>{throw new Error('Temporary connection failure')}");
+ await evaluate('pollRun()');assert.equal(get('retry-progress').hidden,false);assert.equal(evaluate('busy'),true,'uncertain progress must not enable a second restore');
+ evaluate("fetch=async()=>({ok:true,json:async()=>({status:'acknowledged',selected:1,acknowledged:1,verified:1,items:[],destination:'alice'})})");
+ await get('retry-progress').onclick();assert.equal(get('retry-progress').hidden,true);assert.equal(evaluate('busy'),false);
+ evaluate("fetch=async()=>({status:401,ok:false})");
+ await assert.rejects(evaluate("api('/api/catalog')"),/Console session ended/);
+ assert.equal(get('session-expired').hidden,false);assert.equal(get('login').hidden,true,'managed sessions must not ask for a lab token');
+ console.log('PASS: recovery point pin, missing folders, explicit changes, service/account navigation, stale responses, precise paging, empty pages, newer/latest and date recovery, source-job link, service labels, dialog cleanup, status retry and console session expiry');
 })().catch(error=>{console.error(error);process.exitCode=1;});

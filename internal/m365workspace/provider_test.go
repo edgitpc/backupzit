@@ -84,6 +84,9 @@ func TestConsoleProviderRequiresActorCSRFAndStepUp(t *testing.T) {
 		t.Fatal("other actor submitted plan", got.Code)
 	}
 	root := request("GET", "/", "alice", nil, false)
+	if !strings.Contains(root.Body.String(), `id="back-to-console" href="/">`) || !strings.Contains(root.Body.String(), "RECOVERY PORTAL") || strings.Contains(root.Body.String(), "RECOVERY LAB</small>") {
+		t.Fatal("managed portal lacks a visible console exit or shows standalone branding")
+	}
 	if !strings.Contains(root.Body.String(), `src="/jobs/42/m365-recovery/workspace.js"`) {
 		t.Fatal("console asset prefix missing")
 	}

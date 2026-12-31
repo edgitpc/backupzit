@@ -272,7 +272,11 @@ capture times and skips retention. A new copy of an aggregate can be verified
 independently of the source repository.
 
 The job page's Microsoft 365 recovery portal opens inside the authenticated
-console. Every request goes through its normal restore permission and session
+console. The header links back to the console and source job. Expired console
+sessions lead to console sign-in, not the standalone lab-token prompt. History
+controls wrap on narrow screens. Labels follow the selected service, and a
+failed progress request offers a read-only status retry without queuing a
+second restore. Closing a review clears its confirmation fields and plan. Every request goes through its normal restore permission and session
 checks. Plans are bound to an operator and exact stored point, selection and
 destination. Confirmation uses the console password, MFA code or fresh SSO
 session. The console queues a durable restore run on the source job's assigned

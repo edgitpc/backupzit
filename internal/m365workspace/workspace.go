@@ -161,6 +161,7 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		if w.opts.Actor != nil {
 			raw = []byte(strings.ReplaceAll(string(raw), `id="back-to-console" href="/" hidden`, `id="back-to-console" href="/"`))
+			raw = []byte(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(string(raw), "BackupZit lab</title>", "BackupZit</title>"), "RECOVERY LAB</small>", "RECOVERY PORTAL</small>"), ">Isolated prototype</span>", ">Experimental</span>"))
 		}
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = out.Write(raw)
@@ -428,6 +429,9 @@ func (w *Workspace) plan(out http.ResponseWriter, r *http.Request) {
 		owner = w.opts.Actor(r)
 	}
 	plan := &restorePlan{Actor: owner, ID: id, Snapshot: body.Snapshot, Tenant: sample.Manifest.Tenant, Destination: body.Destination, Items: append([]string{}, body.Items...), Count: len(body.Items), Expires: time.Now().Add(10 * time.Minute), Mode: "Create messages in a new BackupZit lab folder; originals unchanged"}
+	if w.opts.Collections {
+		plan.Mode = "Create selected items in a new restore folder or resource; existing items stay unchanged"
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for id, p := range w.plans {
