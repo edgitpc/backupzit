@@ -24,7 +24,7 @@ import (
 	"github.com/max-zit/backupzit/internal/m365native"
 )
 
-//go:embed index.html workspace.js workspace.css
+//go:embed index.html workspace.js workspace.css calendar.js
 var assets embed.FS
 
 type RestoreFunc func(context.Context, string, []string, string, string, func(m365native.RestoreProgress)) (m365native.RestoreResult, error)
@@ -45,6 +45,7 @@ type Options struct {
 	Restore            RestoreFunc // nil makes tenant writes unavailable
 }
 type Workspace struct {
+	fileCache     previewCache
 	opts          Options
 	session, csrf string
 	expires       time.Time
@@ -132,14 +133,21 @@ func New(opts Options) (*Workspace, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Workspace{opts: opts, session: session, csrf: csrf, expires: time.Now().Add(time.Hour), ctx: ctx, cancel: cancel, plans: map[string]*restorePlan{}, runs: map[string]*restoreRun{}}, nil
 }
-func (w *Workspace) Close() { w.mu.Lock(); w.closed = true; w.mu.Unlock(); w.cancel(); w.wg.Wait() }
+func (w *Workspace) Close() {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	w.cancel()
+	w.wg.Wait()
+	w.clearFilePreviews()
+}
 
 func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	out.Header().Set("Cache-Control", "no-store")
 	out.Header().Set("Referrer-Policy", "no-referrer")
 	out.Header().Set("X-Content-Type-Options", "nosniff")
 	out.Header().Set("X-Frame-Options", "DENY")
-	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	out.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	expected, _ := url.Parse(w.opts.Origin)
 	if time.Now().After(w.expires) {
 		http.Error(out, "Workspace session expired; restart the lab command", http.StatusUnauthorized)
@@ -159,6 +167,9 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		if w.opts.Prefix != "" {
 			raw = []byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), `href="/workspace.css"`, `href="`+w.opts.Prefix+`/workspace.css"`), `src="/workspace.js"`, `src="`+w.opts.Prefix+`/workspace.js"`))
 		}
+		if w.opts.Prefix != "" {
+			raw = []byte(strings.ReplaceAll(string(raw), `src="/calendar.js"`, `src="`+w.opts.Prefix+`/calendar.js"`))
+		}
 		if w.opts.Actor != nil {
 			raw = []byte(strings.ReplaceAll(string(raw), `id="back-to-console" href="/" hidden`, `id="back-to-console" href="/"`))
 			raw = []byte(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(string(raw), "BackupZit lab</title>", "BackupZit</title>"), "RECOVERY LAB</small>", "RECOVERY PORTAL</small>"), ">Isolated prototype</span>", ">Experimental</span>"))
@@ -166,7 +177,7 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		out.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = out.Write(raw)
 		return
-	case r.Method == "GET" && (r.URL.Path == "/workspace.js" || r.URL.Path == "/workspace.css"):
+	case r.Method == "GET" && (r.URL.Path == "/workspace.js" || r.URL.Path == "/workspace.css" || r.URL.Path == "/calendar.js"):
 		name := strings.TrimPrefix(r.URL.Path, "/")
 		raw, _ := assets.ReadFile(name)
 		kind := "text/javascript; charset=utf-8"
@@ -220,6 +231,10 @@ func (w *Workspace) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && r.URL.Path == "/api/catalog":
 		w.catalog(out, r)
+	case r.Method == "GET" && r.URL.Path == "/api/file-preview":
+		w.filePreview(out, r, false)
+	case r.Method == "GET" && r.URL.Path == "/api/file-preview/page":
+		w.filePreview(out, r, true)
 	case r.Method == "GET" && r.URL.Path == "/api/download":
 		w.collectionDownload(out, r)
 	case r.Method == "GET" && r.URL.Path == "/api/item":

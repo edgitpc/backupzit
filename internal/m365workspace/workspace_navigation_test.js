@@ -36,6 +36,7 @@ const context=vm.createContext({console,URL,URLSearchParams,Set,Map,Date,encodeU
   return {ok:true,json:async()=>({snapshot:id,manifest:{version:3,service:'Mail',folderName:id,items:[]}})};
  }
 });
+vm.runInContext(fs.readFileSync(path.join(__dirname,'calendar.js'),'utf8'),context);
 vm.runInContext(fs.readFileSync(path.join(__dirname,'workspace.js'),'utf8'),context);
 const evaluate=source=>vm.runInContext(source,context);
 const flush=()=>new Promise(resolve=>setImmediate(resolve));

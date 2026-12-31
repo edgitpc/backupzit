@@ -1,0 +1,21 @@
+// Run with: node internal/m365workspace/calendar_test.js
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const ctx=vm.createContext({Date,Intl});vm.runInContext(fs.readFileSync(path.join(__dirname,'calendar.js'),'utf8'),ctx);const c=vm.runInContext('NativeCalendar',ctx);
+const item=(start,end,extra={})=>({id:'event',preview:{subject:'Captured event',details:{start:JSON.stringify({dateTime:start,timeZone:'UTC'}),end:JSON.stringify({dateTime:end,timeZone:'UTC'}),...extra}}});
+const run=(items,a,b)=>c.events(items,new Date(a),new Date(b));
+assert.equal(c.bounds(new Date(2026,0,15),'month').start.getDay(),1);
+assert.equal(Math.round((c.bounds(new Date(2026,0,15),'month').end-c.bounds(new Date(2026,0,15),'month').start)/86400000),35);
+let view=run([item('2026-01-15T23:00:00','2026-01-16T01:00:00')],'2026-01-16','2026-01-17');assert.equal(view.events.length,1);
+view=run([item('2026-01-15T00:00:00','2026-01-16T00:00:00',{isAllDay:'true'})],'2026-01-17','2026-01-18');assert.equal(view.events.length,0);
+const recurrence=(pattern,range)=>({recurrence:JSON.stringify({pattern,range})});
+view=run([item('2026-01-05T09:00:00','2026-01-05T10:00:00',recurrence({type:'weekly',interval:2,daysOfWeek:['monday','wednesday'],firstDayOfWeek:'monday'},{type:'numbered',numberOfOccurrences:4}))],'2026-01-01','2026-02-01');
+assert.equal(view.events.map(e=>e.start.toISOString().slice(0,10)).join(','),'2026-01-05,2026-01-07,2026-01-19,2026-01-21');
+view=run([item('2026-01-01T09:00:00','2026-01-01T10:00:00',recurrence({type:'relativeMonthly',interval:1,daysOfWeek:['thursday','friday'],index:'second'},{type:'endDate',endDate:'2026-02-28'}))],'2026-01-01','2026-03-01');
+assert.equal(view.events.map(e=>e.start.toISOString().slice(0,10)).join(','),'2026-01-08,2026-02-12');
+let d=c.instant({dateTime:'2026-03-30T09:00:00',timeZone:'GTB Standard Time'});assert.equal(d.date.toISOString(),'2026-03-30T06:00:00.000Z');
+const athens=item('2026-03-28T09:00:00','2026-03-28T10:00:00',recurrence({type:'daily',interval:1},{type:'numbered',numberOfOccurrences:3}));athens.preview.details.start=JSON.stringify({dateTime:'2026-03-28T09:00:00',timeZone:'Europe/Athens'});athens.preview.details.end=JSON.stringify({dateTime:'2026-03-28T10:00:00',timeZone:'Europe/Athens'});
+view=run([athens],'2026-03-28','2026-04-01');assert.equal(view.events.map(e=>e.start.getUTCHours()).join(','),'7,6,6');
+const unknown=item('2026-01-15T09:00:00','2026-01-15T10:00:00');unknown.preview.details.start=JSON.stringify({dateTime:'2026-01-15T09:00:00',timeZone:'Unknown/Zone'});view=run([unknown],'2026-01-01','2026-02-01');assert.equal(view.floating,true);
+view=run([{id:'missing',preview:{subject:'Metadata unavailable'}}],'2026-01-01','2026-02-01');assert.equal(view.undated.length,1);
+console.log('PASS: month/week bounds, spanning events, exclusive all-day ends, weekly/relative recurrence, DST, Windows zones, missing dates');

@@ -369,3 +369,8 @@ a long HTML body), not tenant data. At 2560×1440, 1920×1080, 1280×800 and
 controls visible. At 390×844 no horizontal document overflow was present. The
 review dialog and expand/collapse metadata controls were also checked. These
 checks do not replace the live managed restore acceptance matrix above.
+
+
+Document, photo and calendar preview setup and limits are documented in
+[m365-preview-setup.md](m365-preview-setup.md). These additions use archived data
+only and do not change the backup payload, repository format or restore engine.
