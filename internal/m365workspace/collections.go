@@ -32,12 +32,18 @@ func (w *Workspace) loadCollection(ctx context.Context, id string) (*m365native.
 }
 func (w *Workspace) collectionCatalog(out http.ResponseWriter, r *http.Request) {
 	if w.opts.Data != nil {
-		points, e := w.opts.Data.Catalog(r.Context())
+		var page CatalogPage
+		var e error
+		if w.opts.Data.CatalogPage != nil {
+			page, e = w.opts.Data.CatalogPage(r.Context())
+		} else {
+			page.Points, e = w.opts.Data.Catalog(r.Context())
+		}
 		if e != nil {
 			http.Error(out, "Managed restore catalog unavailable", 422)
 			return
 		}
-		send(out, map[string]any{"points": points, "csrf": w.csrf, "restoreEnabled": w.opts.Restore != nil, "destinations": append([]string{}, w.opts.Destinations...), "collections": true, "console": true, "scope": "Console-authorized managed restore points; per-resource capture times remain visible."})
+		send(out, map[string]any{"points": page.Points, "next": page.Next, "csrf": w.csrf, "restoreEnabled": w.opts.Restore != nil, "destinations": append([]string{}, w.opts.Destinations...), "collections": true, "console": true, "scope": "Console-authorized managed restore points; per-resource capture times remain visible."})
 		return
 	}
 	points, e := m365native.CollectionCatalog(r.Context(), w.opts.Repository, w.opts.KeyFile)

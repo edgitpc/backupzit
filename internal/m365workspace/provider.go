@@ -12,12 +12,18 @@ import (
 // DataSource supplies an already-authorized console job's archive. The console
 // wraps EVERY request in its normal session/RBAC middleware. These callbacks
 // never receive certificate/private-key material or Microsoft access tokens.
+type CatalogPage struct {
+	Points []PointSummary `json:"points"`
+	Next   string         `json:"next,omitempty"`
+}
+
 type DataSource struct {
-	Catalog  func(context.Context) ([]PointSummary, error)
-	Load     func(context.Context, string) (*m365native.RepositorySample, error)
-	Preview  func(context.Context, string, string) (*ItemPreview, error)
-	Download func(context.Context, string, string, int, io.Writer) (string, error)
-	Plan     func(context.Context, string, []string, string) (int, error)
+	CatalogPage func(context.Context) (CatalogPage, error)
+	Catalog     func(context.Context) ([]PointSummary, error)
+	Load        func(context.Context, string) (*m365native.RepositorySample, error)
+	Preview     func(context.Context, string, string) (*ItemPreview, error)
+	Download    func(context.Context, string, string, int, io.Writer) (string, error)
+	Plan        func(context.Context, string, []string, string) (int, error)
 }
 type ItemPreview struct {
 	Preview      *m365native.MailPreview         `json:"preview"`

@@ -22,6 +22,27 @@ import (
 )
 
 type nativeCatalogBeforeKey struct{}
+type nativeCatalogOffsetKey struct{}
+
+func nativeCatalogRequest(r *http.Request) (context.Context, error) {
+	requestCtx := r.Context()
+	if text := r.URL.Query().Get("before"); text != "" {
+		before, err := time.Parse(time.RFC3339, text)
+		if err != nil {
+			return nil, errors.New("Invalid catalog date")
+		}
+		requestCtx = context.WithValue(requestCtx, nativeCatalogBeforeKey{}, before)
+	}
+	if text := r.URL.Query().Get("offset"); text != "" {
+		offset, err := strconv.Atoi(text)
+		if err != nil || offset < 0 || offset > 1000000 || offset%100 != 0 || r.URL.Query().Get("before") == "" {
+			return nil, errors.New("Invalid catalog page")
+		}
+		requestCtx = context.WithValue(requestCtx, nativeCatalogOffsetKey{}, offset)
+	}
+	return requestCtx, nil
+}
+
 type nativeWorkspaceEntry struct {
 	empty   bool
 	w       *m365workspace.Workspace
@@ -74,10 +95,24 @@ func (p *nativePortal) withPoint(ctx context.Context, id string, fn func(*repo.R
 	return fn(opened, b, ref)
 }
 func (p *nativePortal) catalog(ctx context.Context) ([]m365workspace.PointSummary, error) {
+	page, err := p.catalogPage(ctx)
+	return page.Points, err
+}
+
+func (p *nativePortal) catalogPage(ctx context.Context) (m365workspace.CatalogPage, error) {
 	until, _ := ctx.Value(nativeCatalogBeforeKey{}).(time.Time)
-	runs, e := p.s.store.ListRuns(ctx, RunFilter{JobID: p.jobID, Kinds: []string{api.KindBackup}, Limit: 100, Until: until})
+	if until.IsZero() {
+		until = time.Now().UTC()
+	}
+	offset, _ := ctx.Value(nativeCatalogOffsetKey{}).(int)
+	runs, e := p.s.store.ListRuns(ctx, RunFilter{JobID: p.jobID, Kinds: []string{api.KindBackup}, Limit: 101, Until: until, Offset: offset})
 	if e != nil {
-		return nil, e
+		return m365workspace.CatalogPage{}, e
+	}
+	next := ""
+	if len(runs) > 100 {
+		runs = runs[:100]
+		next = url.Values{"before": {until.Format(time.RFC3339Nano)}, "offset": {strconv.Itoa(offset + 100)}}.Encode()
 	}
 	out := []m365workspace.PointSummary{}
 	for _, b := range runs {
@@ -86,7 +121,7 @@ func (p *nativePortal) catalog(ctx context.Context) ([]m365workspace.PointSummar
 		}
 		target, e := p.s.store.GetTarget(ctx, *b.TargetID)
 		if e != nil {
-			return nil, e
+			return m365workspace.CatalogPage{}, e
 		}
 		e = p.s.openRunSnapshot(ctx, target, b, func(r *repo.Repository, sn *repo.Snapshot) error {
 			set, e := m365native.ReadManagedSet(ctx, r, b.SnapshotID)
@@ -107,14 +142,15 @@ func (p *nativePortal) catalog(ctx context.Context) ([]m365workspace.PointSummar
 			return nil
 		})
 		if e != nil {
-			return nil, e
+			return m365workspace.CatalogPage{}, e
 		}
 	}
-	return out, nil
+	return m365workspace.CatalogPage{Points: out, Next: next}, nil
 }
 func (p *nativePortal) data() *m365workspace.DataSource {
 	return &m365workspace.DataSource{
-		Catalog: p.catalog,
+		Catalog:     p.catalog,
+		CatalogPage: p.catalogPage,
 		Load: func(ctx context.Context, id string) (out *m365native.RepositorySample, e error) {
 			e = p.withPoint(ctx, id, func(r *repo.Repository, b Run, ref nativePortalRef) error {
 				var err error
@@ -345,14 +381,10 @@ func (s *Server) handleNativeWorkspace(w http.ResponseWriter, r *http.Request, u
 		s.nativeWorkspaces[key] = entry
 	}
 	s.nativeWorkspaceMu.Unlock()
-	requestCtx := r.Context()
-	if text := r.URL.Query().Get("before"); text != "" {
-		before, err := time.Parse(time.RFC3339, text)
-		if err != nil {
-			http.Error(w, "Invalid catalog date", 400)
-			return
-		}
-		requestCtx = context.WithValue(requestCtx, nativeCatalogBeforeKey{}, before)
+	requestCtx, err := nativeCatalogRequest(r)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
 	}
 	copy := r.Clone(requestCtx)
 	u := *r.URL

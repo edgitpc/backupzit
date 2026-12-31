@@ -23,13 +23,14 @@ const points=[
  ['contacts-old','backup-old','Contacts','Contacts','alice'],
  ['bob-old','backup-old','Inbox','Mail','bob']
 ].map(([snapshot,recoverySet,folderId,service,mailbox])=>({snapshot,recoverySet,folderId,folder:folderId,service,mailbox,account:mailbox,tenant:'tenant',available:true,items:0}));
-const loads=[];const pending=new Map();
+const loads=[];const pending=new Map();const catalogReplies=[];const catalogQueries=[];
+const cursor="before=2026-12-31T02%3A03%3A10.123456Z&offset=100";
 const context=vm.createContext({console,URL,URLSearchParams,Set,Map,Date,encodeURIComponent,setTimeout,
  document:{currentScript:{src:'http://localhost/workspace.js'},getElementById:get,createElement:tag=>new Element(tag),querySelectorAll:()=>[]},
  Option:class extends Element {constructor(label,value){super('option');this.textContent=label;this.value=value;}},
  fetch:async url=>{
   const u=new URL(url,'http://localhost');
-  if(u.pathname==='/api/catalog')return {ok:true,json:async()=>({points,collections:true,console:true,destinations:[],restoreEnabled:true})};
+  if(u.pathname==='/api/catalog'){catalogQueries.push(u.search.slice(1));return {ok:true,json:async()=>({points,next:cursor,collections:true,console:true,destinations:[],restoreEnabled:true,...(catalogReplies.shift()||{})})};}
   assert.equal(u.pathname,'/api/point');const id=u.searchParams.get('id');loads.push(id);
   if(pending.has(id))await pending.get(id).promise;
   return {ok:true,json:async()=>({snapshot:id,manifest:{version:3,service:'Mail',folderName:id,items:[]}})};
@@ -62,5 +63,26 @@ async function folder(name){const b=get('folders').children.find(b=>b.textConten
  assert.equal(evaluate('point.snapshot'),'sent-old');release();await flush();
  assert.equal(evaluate('point.snapshot'),'sent-old','late response must not restore the previous folder');
  await choose('');await folder('Inbox');assert.equal(evaluate('point'),null,'explicit clear removes the pin');
- console.log('PASS: recovery point pin, missing folders, explicit changes, service/account navigation, stale responses');
+ await choose('in-new');
+ catalogReplies.push({points:[],next:''});
+ await get('older-points').onclick();
+ assert.equal(evaluate('point.snapshot'),'in-new','empty older page keeps the current recovery point');
+ assert.equal(evaluate('catalogQuery'),'');assert.equal(get('older-points').disabled,true);
+ assert.match(get('notice').textContent,/No older restore points/);
+ await evaluate('refresh()');
+ catalogReplies.push({points:points.filter(p=>p.recoverySet==='backup-old'),next:''});
+ await get('older-points').onclick();
+ assert.equal(catalogQueries.at(-1),cursor,'exact server cursor must not be rounded through a date input');
+ assert.equal(get('newer-points').disabled,false);assert.equal(get('latest-points').disabled,false);
+ assert.equal(evaluate('point'),null,'paging cannot retain a plan bound to the previous page');
+ await get('newer-points').onclick();assert.equal(catalogQueries.at(-1),'');
+ assert.equal(get('newer-points').disabled,true);
+ catalogReplies.push({points:points.filter(p=>p.recoverySet==='backup-old'),next:''});
+ await get('older-points').onclick();await get('latest-points').onclick();
+ assert.equal(evaluate('catalogQuery'),'');assert.equal(evaluate('catalogBack.length'),0);
+ await choose('in-new');catalogReplies.push({points:[],next:''});
+ get('catalog-date').value='2020-01-01T12:00:00';await get('catalog-date').onchange();
+ assert.equal(evaluate('point.snapshot'),'in-new','empty date filter preserves the current point');
+ assert.equal(evaluate('catalogQuery'),'');assert.match(get('notice').textContent,/No restore points before that date/);
+ console.log('PASS: recovery point pin, missing folders, explicit changes, service/account navigation, stale responses, precise paging, empty pages, newer/latest and date recovery');
 })().catch(error=>{console.error(error);process.exitCode=1;});

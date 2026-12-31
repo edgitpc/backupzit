@@ -281,8 +281,14 @@ run, waits for its result and reports file/attachment verification counts.
 Cancel asks the existing run queue to stop the selected restore. A browser or
 console-worker interruption does not automatically resubmit the restore.
 
-The date control and Older restore points button page console backup history in
-100-run batches. Selecting a managed recovery point pins account, service and
+The date control and Older page button page console backup history in
+100-run batches. Server-provided cursors retain the exact cutoff and offset,
+including when runs have no surviving snapshots. Newer page returns along the
+browsing history; Latest restore points clears the date filter and returns to
+the newest page. An empty older/date result keeps the current page and selection
+and reports that no matching points exist. The header counts backups on the
+current page; it does not claim that legacy-engine or other-job backups belong
+to this native job. Selecting a managed recovery point pins account, service and
 folder navigation to that same aggregate backup. A resource absent from that
 backup is shown as unavailable; browsing never silently substitutes another
 backup date. Changing the point explicitly replaces the pin and clears item

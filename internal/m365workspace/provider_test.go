@@ -64,6 +64,14 @@ func TestConsoleProviderRequiresActorCSRFAndStepUp(t *testing.T) {
 	if got := request("GET", "/api/catalog", "alice", nil, false); got.Code != 200 || (!strings.Contains(got.Body.String(), `"console":true`) || !strings.Contains(got.Body.String(), `"recoverySet":"aggregate-backup-1"`)) {
 		t.Fatal(got.Code, got.Body.String())
 	}
+	data.CatalogPage = func(context.Context) (CatalogPage, error) {
+		return CatalogPage{Points: []PointSummary{}, Next: "before=2026-12-31T02%3A03%3A10.123456Z&offset=100"}, nil
+	}
+	paged := object(t, request("GET", "/api/catalog", "alice", nil, false))
+	if paged["next"] != "before=2026-12-31T02%3A03%3A10.123456Z&offset=100" {
+		t.Fatal("precise continuation for a page with no surviving snapshots was lost", paged)
+	}
+	data.CatalogPage = nil
 	if got := request("POST", "/api/plan", "alice", map[string]any{"snapshot": ref, "items": []string{"one"}, "destination": "target@example.test"}, false); got.Code != 403 {
 		t.Fatal("missing CSRF accepted")
 	}

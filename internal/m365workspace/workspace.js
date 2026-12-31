@@ -26,9 +26,39 @@ async function api(path, body) {
 function node(tag,text,cls) {const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function accountKey(p){return `${p.tenant}/${p.mailbox}`;}
 function messageLabel(item){return item.preview?.subject || (item.preview ? '(No subject)' : `Message ${item.file} — preview not captured`);}
-async function refresh(){
- const until=$('catalog-date').value;const query=until?'?before='+encodeURIComponent(new Date(until).toISOString()):'';
- const data=await api('/api/catalog'+query);catalog=data;$('console-confirm').hidden=!data.console;$('catalog-date-label').hidden=!data.console;$('older-points').hidden=!data.console;$('scope').textContent=data.scope;
+let catalogQuery = '', catalogBack = [], catalogVersion = 0, catalogLoading = false;
+function historyControls(){
+ const managed=!!catalog?.console;
+ for(const id of ['catalog-date-label','older-points','newer-points','latest-points','history-status'])$(id).hidden=!managed;
+ $('older-points').disabled=catalogLoading||!catalog?.next;
+ $('newer-points').disabled=catalogLoading||!catalogBack.length;
+ $('latest-points').disabled=catalogLoading||!catalogQuery;
+ $('refresh').disabled=catalogLoading;
+ $('catalog-date').disabled=catalogLoading;
+ const before=new URLSearchParams(catalogQuery).get('before');
+ if(before){const d=new Date(before);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('catalog-date').value=d.toISOString().slice(0,19);}else $('catalog-date').value='';
+ const count=new Set((catalog?.points||[]).map(p=>p.recoverySet||p.snapshot)).size;
+ $('history-status').textContent=`${count} backup${count===1?'':'s'} on this page · ${catalogQuery?'Historical view':'Latest view'}${catalog?.next?'':' · No older pages'}`;
+}
+async function refresh(query=catalogQuery,direction='refresh'){
+ const version=++catalogVersion;catalogLoading=true;historyControls();
+ try{
+  const data=await api('/api/catalog'+(query?'?'+query:''));
+  if(version!==catalogVersion)return;
+  if(!data.points.length&&!data.next&&catalog?.points.length&&direction!=='refresh'){
+   if(direction==='older')catalog.next='';
+   notice(direction==='older'?'No older restore points. The current page and selection have been kept.':'No restore points before that date. The current page and selection have been kept.');
+   return;
+  }
+  if(direction==='older')catalogBack.push(catalogQuery);
+  else if(direction==='newer')catalogBack.pop();
+  else if(direction==='latest'||direction==='date')catalogBack=[];
+  if(query!==catalogQuery){++requestVersion;loading=false;point=null;recoverySet='';currentPlan=null;selected.clear();opened='';}
+  catalogQuery=query;renderCatalog(data);
+ }finally{if(version===catalogVersion){catalogLoading=false;historyControls();}}
+}
+function renderCatalog(data){
+ catalog=data;$('console-confirm').hidden=!data.console;$('scope').textContent=data.scope;
  if(data.collections){$('capture-note').textContent='Committed resource captures. Each folder or drive has its own recovery points; a job with failed resources is reported as partial.';$('workspace-footer').textContent='Data is read from the encrypted archive. Downloads verify archived file digests. HTML can load remote images and styles; JavaScript stays disabled.';}
  $('destination').replaceChildren();
  if (!data.restoreEnabled){$('destination').append(new Option('Tenant restore disabled',''));notice('Browse mode. Tenant writes are disabled for this workspace.');}
@@ -37,7 +67,8 @@ async function refresh(){
  if(!accounts.has(account))account=accounts.keys().next().value||'';
  $('accounts').replaceChildren();
  for(const [key,name]of accounts){const b=node('button',name,key===account?'active':'');b.type='button';b.onclick=()=>{navigateResource(()=>{account=key;});};b.dataset.account=key;$('accounts').append(b);}
- if(!data.points.length)notice('No captured restore points. Store a native capture in the dedicated test repository first.');
+ if(!data.points.length)notice(data.console?'No restorable backups on this history page. Use Older page, Newer page or Latest restore points.':'No captured restore points. Store a native capture in the dedicated test repository first.');
+ else notice('Choose a restore point from the backups on this page.');
  renderAccount();
 }
 function renderAccount(){
@@ -178,4 +209,12 @@ $('cancel-run').onclick=async()=>{if(!runID)return;$('cancel-run').disabled=true
 
 if(basePath){refresh().then(()=>{$('login').hidden=true;$('app').hidden=false;}).catch(e=>notice(e.message));}
 
-$('older-points').onclick=()=>{const times=(catalog?.points||[]).map(p=>new Date(p.pageTime||p.captured).getTime()).filter(Number.isFinite);if(!times.length)return;const d=new Date(Math.min(...times));d.setMinutes(d.getMinutes()-d.getTimezoneOffset());$('catalog-date').value=d.toISOString().slice(0,16);refresh().catch(e=>notice(e.message));};
+$('older-points').onclick=()=>{if(!catalogLoading&&catalog?.next)return refresh(catalog.next,'older').catch(e=>notice(e.message));};
+$('newer-points').onclick=()=>{if(!catalogLoading&&catalogBack.length)return refresh(catalogBack[catalogBack.length-1],'newer').catch(e=>notice(e.message));};
+$('latest-points').onclick=()=>{if(!catalogLoading)return refresh('','latest').catch(e=>notice(e.message));};
+$('catalog-date').onchange=()=>{
+ if(catalogLoading)return;
+ const value=$('catalog-date').value;
+ const query=value?new URLSearchParams({before:new Date(value).toISOString()}).toString():'';
+ return refresh(query,'date').catch(e=>notice(e.message));
+};
