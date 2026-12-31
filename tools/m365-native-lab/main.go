@@ -29,6 +29,9 @@ func run(args []string, out io.Writer) error {
 		return usage(out)
 	}
 	command := args[0]
+	if command == "collection-discover" {
+		return runDiscovery(args[1:], out)
+	}
 	if command == "collect" || strings.HasPrefix(command, "collection-") {
 		return runCollections(args, out)
 	}
@@ -204,7 +207,11 @@ func usage(w io.Writer) error {
   restore  --dir /existing/sample --destination user@example.com \
            --journal /new/restore.jsonl --confirm-tenant TENANT-GUID --apply
 
-Live commands use BACKUPZIT_LAB_TENANT, BACKUPZIT_LAB_APPLICATION,
+Read-only discovery diagnostics:
+  collection-discover --job /private/job.json --profile /private/profile.json
+  Reports all failed or empty selected accounts/sites; no repository is opened.
+
+Other live commands use BACKUPZIT_LAB_TENANT, BACKUPZIT_LAB_APPLICATION,
 BACKUPZIT_LAB_CERTIFICATE and BACKUPZIT_LAB_PRIVATE_KEY (local PEM paths).
 Repository commands and plans make no Microsoft calls. Capture is read-only in
 Microsoft 365. Restore creates new

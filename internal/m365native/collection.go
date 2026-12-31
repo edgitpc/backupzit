@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -164,11 +165,11 @@ func (c *Client) DiscoverResources(ctx context.Context, j CollectionJob) ([]Reso
 		if slices.ContainsFunc(j.Services, func(s string) bool { return s == "Mail" || s == "Calendar" || s == "Contacts" }) {
 			box, e := c.PrimaryMailbox(ctx, user)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("discover primary mailbox for %s: %w", user, e)
 			}
 			fs, e := c.Folders(ctx, box)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("list mailbox folders for %s: %w", user, e)
 			}
 			for _, f := range fs {
 				service := folderService(f.Type)
@@ -180,7 +181,7 @@ func (c *Client) DiscoverResources(ctx context.Context, j CollectionJob) ([]Reso
 		if slices.Contains(j.Services, "OneDrive") && !slices.ContainsFunc(j.NoOneDrive, func(s string) bool { return strings.EqualFold(s, user) }) {
 			ds, e := c.driveResources(ctx, "/users/"+url.PathEscape(user)+"/drives", user, "OneDrive")
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("discover OneDrive for %s: %w", user, e)
 			}
 			for _, r := range ds {
 				add(r)
@@ -192,14 +193,14 @@ func (c *Client) DiscoverResources(ctx context.Context, j CollectionJob) ([]Reso
 		for _, web := range j.SiteURLs {
 			id, e := c.resolveCollectionSite(ctx, web)
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("resolve SharePoint site %s: %w", web, e)
 			}
 			sites = append(sites, id)
 		}
 		for _, site := range sites {
 			ds, e := c.driveResources(ctx, "/sites/"+url.PathEscape(site)+"/drives", site, "SharePoint")
 			if e != nil {
-				return nil, e
+				return nil, fmt.Errorf("discover SharePoint libraries for %s: %w", site, e)
 			}
 			for _, r := range ds {
 				add(r)

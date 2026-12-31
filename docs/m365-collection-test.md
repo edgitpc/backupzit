@@ -374,3 +374,18 @@ checks do not replace the live managed restore acceptance matrix above.
 Document, photo and calendar preview setup and limits are documented in
 [m365-preview-setup.md](m365-preview-setup.md). These additions use archived data
 only and do not change the backup payload, repository format or restore engine.
+
+
+### Read-only discovery diagnosis
+
+`collection-discover --job /private/job.json --profile /private/profile.json`
+uses the assigned agent's existing private certificate profile and the ordinary
+collection job JSON format. It inspects each selected mailbox, OneDrive and
+SharePoint site independently and reports every failed or empty scope, including
+HTTP status and sanitized Microsoft error code. It makes no repository writes,
+captures no content and changes neither licensing nor access. Explicit
+`noOneDrive` exclusions are reported and honored. An empty list or a 404 is not
+a declaration that the resource never existed; verify access/provisioning before
+changing the backup scope. Normal backup discovery still fails on errors rather
+than silently omitting selected data. Its errors now name the discovery stage
+and selected account/site while retaining the typed API error.
