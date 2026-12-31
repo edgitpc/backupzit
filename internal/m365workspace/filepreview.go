@@ -250,15 +250,7 @@ func (w *Workspace) prepareFilePreview(ctx context.Context, ref, id string, inde
 		}
 		p.rendered[1] = filepath.Join(dir, "page-1.png")
 	case "office":
-		if e = os.MkdirAll(filepath.Join(dir, "profile", "user"), 0700); e != nil {
-			return nil, e
-		}
-		profile := `<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item></oor:items>`
-		if e = os.WriteFile(filepath.Join(dir, "profile", "user", "registrymodifications.xcu"), []byte(profile), 0600); e != nil {
-			return nil, e
-		}
-		_, e = runPreviewTool(ctx, dir, officeTool(), "-env:UserInstallation=file:///work/profile", "--headless", "--nologo", "--nodefault", "--norestore", "--nolockcheck", "--convert-to", "pdf", "--outdir", "/work", "/work/"+filepath.Base(src))
-		if e != nil {
+		if e = convertOfficePreview(ctx, dir, "/work/"+filepath.Base(src)); e != nil {
 			return nil, e
 		}
 		fallthrough
@@ -304,6 +296,45 @@ func parsePDFPages(raw []byte) (int, error) {
 	}
 	return 0, errors.New("cannot read document page count")
 }
+
+// Debian's active registry links into /etc, but the vendor defaults are shipped
+// under /usr. Use only those defaults, not host LDAP or other site overrides.
+func convertOfficePreview(ctx context.Context, dir, source string) error {
+	if e := os.MkdirAll(filepath.Join(dir, "profile", "user"), 0700); e != nil {
+		return e
+	}
+	profile := `<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item></oor:items>`
+	if e := os.WriteFile(filepath.Join(dir, "profile", "user", "registrymodifications.xcu"), []byte(profile), 0600); e != nil {
+		return e
+	}
+	out, e := runPreviewTool(ctx, dir, officeTool(), "-env:UserInstallation=file:///work/profile", "--headless", "--nologo", "--nodefault", "--norestore", "--nolockcheck", "--convert-to", "pdf", "--outdir", "/work", source)
+	if e != nil {
+		return e
+	}
+	if st, err := os.Lstat(filepath.Join(dir, "source.pdf")); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return &previewCommandError{status: "Office produced no PDF", diagnostic: string(out[:min(len(out), 8192)])}
+	}
+	return nil
+}
+
+type previewCommandError struct {
+	status     string
+	diagnostic string
+}
+
+func (e *previewCommandError) Error() string {
+	return "local preview conversion failed (" + e.status + "); the original can still be downloaded"
+}
+
+type previewDiagnostic struct{ data []byte }
+
+func (b *previewDiagnostic) Write(p []byte) (int, error) {
+	n := len(p)
+	keep := min(n, 8192-len(b.data))
+	b.data = append(b.data, p[:keep]...)
+	return n, nil
+}
+
 func officeTool() string {
 	if _, e := exec.LookPath("libreoffice"); e == nil {
 		return "libreoffice"
@@ -345,6 +376,7 @@ func sandboxPreviewArgs(dir, tool string, args ...string) []string {
 	for _, p := range []string{"/etc/fonts", "/etc/ld.so.cache", "/etc/localtime", "/etc/passwd", "/etc/group", "/etc/ImageMagick-6", "/etc/ImageMagick-7"} {
 		a = append(a, "--ro-bind-try", p, p)
 	}
+	a = append(a, "--dir", "/etc/libreoffice", "--ro-bind-try", "/usr/lib/libreoffice/share/.registry", "/etc/libreoffice/registry", "--ro-bind-try", "/etc/libreoffice/sofficerc", "/etc/libreoffice/sofficerc")
 	a = append(a, "--proc", "/proc", "--dev", "/dev", "--size", "134217728", "--tmpfs", "/tmp", "--dir", "/home", "--dir", "/home/preview", "--bind", dir, "/work", "--chdir", "/work", "--setenv", "HOME", "/home/preview", "--setenv", "TMPDIR", "/tmp", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LANG", "C.UTF-8", "--setenv", "SAL_USE_VCLPLUGIN", "svp", "--", "/bin/sh", "-c", `ulimit -c 0; ulimit -t 25; ulimit -f 65536; ulimit -v 2097152; exec "$@"`, "preview", tool)
 	return append(a, args...)
 }
@@ -368,10 +400,11 @@ func runPreviewTool(ctx context.Context, dir, tool string, args ...string) ([]by
 	cmd := exec.CommandContext(ctx, "bwrap", sandboxPreviewArgs(dir, path, args...)...)
 	var out bytes.Buffer
 	cmd.Stdout = &limitWriter{out: &out, remaining: 32 << 10}
-	cmd.Stderr = io.Discard
+	var diagnostic previewDiagnostic
+	cmd.Stderr = &diagnostic
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	if e := cmd.Run(); e != nil {
-		return nil, errors.New("local preview conversion failed or sandbox is unavailable; the original can still be downloaded")
+		return nil, &previewCommandError{status: e.Error(), diagnostic: string(diagnostic.data)}
 	}
 	return out.Bytes(), nil
 }

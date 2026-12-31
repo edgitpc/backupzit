@@ -24,7 +24,10 @@ preview, not on every backup agent.
 Conversions require Linux user namespaces for bubblewrap. If the service's
 sandbox or host policy forbids them, the portal fails closed and leaves the
 original downloadable. Do not remove service hardening or run the converter
-without its sandbox to make a preview work.
+without its sandbox to make a preview work. Debian's registry links into `/etc/libreoffice`; the sandbox supplies the installed
+vendor registry defaults from `/usr`, rather than exposing site LDAP/registry
+overrides. The opt-in acceptance test has a synthetic Office-startup preflight
+with bounded diagnostics; production preview errors do not reveal stderr.
 
 ## Formats and behavior
 

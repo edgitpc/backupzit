@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -89,6 +90,27 @@ func TestLocalPreviewConvertersAcceptance(t *testing.T) {
 	}
 	if e := previewTools("photo"); e != nil {
 		t.Fatal(e)
+	}
+	// Run startup/conversion directly on a synthetic fixture so an operator gets
+	// bounded diagnostics if Office fails. Production responses never expose it.
+	t.Run("libreoffice-startup", func(t *testing.T) {
+		dir := t.TempDir()
+		if e := os.WriteFile(filepath.Join(dir, "source.docx"), previewOfficeFixture(t, "docx"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := convertOfficePreview(context.Background(), dir, "/work/source.docx"); e != nil {
+			var detail *previewCommandError
+			if errors.As(e, &detail) {
+				t.Fatalf("Office startup: %v\nSynthetic-fixture diagnostics:\n%s", e, detail.diagnostic)
+			}
+			t.Fatal(e)
+		}
+		if st, e := os.Stat(filepath.Join(dir, "source.pdf")); e != nil || st.Size() == 0 {
+			t.Fatal("Office did not produce the synthetic PDF", e)
+		}
+	})
+	if t.Failed() {
+		return
 	}
 	fixtures := map[string][]byte{"sample.pdf": previewPDFFixture()}
 	for _, kind := range []string{"docx", "xlsx", "pptx"} {

@@ -151,7 +151,7 @@ func TestFilePreviewBoundsAndSandbox(t *testing.T) {
 		}
 	}
 	args := strings.Join(sandboxPreviewArgs("/private/fixture", "pdfinfo", "/work/source.pdf"), "\x00")
-	for _, required := range []string{"--unshare-all", "--clearenv", "--die-with-parent", "--size\x00134217728", "ulimit -t 25", "/work/source.pdf"} {
+	for _, required := range []string{"--unshare-all", "--clearenv", "--die-with-parent", "--size\x00134217728", "ulimit -t 25", "/work/source.pdf", "/usr/lib/libreoffice/share/.registry\x00/etc/libreoffice/registry"} {
 		if !strings.Contains(args, required) {
 			t.Fatal("sandbox restriction missing", required)
 		}
@@ -217,5 +217,17 @@ func TestJPEGExifOrientationIsBounded(t *testing.T) {
 	}
 	if jpegOrientation(path) != 1 {
 		t.Fatal("invalid EXIF offset accepted")
+	}
+}
+
+func TestPreviewDiagnosticDoesNotLeakIntoResponses(t *testing.T) {
+	var b previewDiagnostic
+	raw := bytes.Repeat([]byte("x"), 20000)
+	if n, e := b.Write(raw); e != nil || n != len(raw) || len(b.data) != 8192 {
+		t.Fatal("diagnostic bound failed")
+	}
+	err := &previewCommandError{status: "exit status 1", diagnostic: "private document contents"}
+	if strings.Contains(err.Error(), "private document contents") {
+		t.Fatal("diagnostic leaked into public error")
 	}
 }
