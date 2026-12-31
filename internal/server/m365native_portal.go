@@ -102,7 +102,7 @@ func (p *nativePortal) catalog(ctx context.Context) ([]m365workspace.PointSummar
 				}
 				p.refs[id] = nativePortalRef{RunID: b.ID, Snapshot: b.SnapshotID, Resource: x.Resource.Key}
 				p.mu.Unlock()
-				out = append(out, m365workspace.PointSummary{PageTime: b.QueuedAt, ID: id, Service: x.Resource.Service, Captured: x.Captured, Tenant: set.Tenant, Mailbox: x.Resource.Account, Account: x.Resource.Account, Folder: x.Resource.Name, FolderID: x.Resource.ID, Items: x.Items, Readable: true, Available: true})
+				out = append(out, m365workspace.PointSummary{RecoverySet: b.SnapshotID, PageTime: b.QueuedAt, ID: id, Service: x.Resource.Service, Captured: x.Captured, Tenant: set.Tenant, Mailbox: x.Resource.Account, Account: x.Resource.Account, Folder: x.Resource.Name, FolderID: x.Resource.ID, Items: x.Items, Readable: true, Available: true})
 			}
 			return nil
 		})

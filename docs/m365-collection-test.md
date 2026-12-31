@@ -282,7 +282,11 @@ Cancel asks the existing run queue to stop the selected restore. A browser or
 console-worker interruption does not automatically resubmit the restore.
 
 The date control and Older restore points button page console backup history in
-100-run batches. Resource capture times stay visible separately from a job's
+100-run batches. Selecting a managed recovery point pins account, service and
+folder navigation to that same aggregate backup. A resource absent from that
+backup is shown as unavailable; browsing never silently substitutes another
+backup date. Changing the point explicitly replaces the pin and clears item
+selections and pending restore plans. Resource capture times stay visible separately from a job's
 queue time. Source accounts and the captured SharePoint drive IDs form the
 initial destination allowlist. This initial managed portal operates on the
 source native job; a console launcher for browsing a copy job is not yet wired,

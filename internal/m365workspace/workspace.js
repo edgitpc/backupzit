@@ -5,6 +5,11 @@ let catalog = null, point = null, selected = new Set(), opened = '', account = '
 let loading = false, busy = false, requestVersion = 0;
 let runLabels = new Map();
 let service = 'Mail', resourceFolder = '', currentPage = 0;
+// Resource IDs differ between folders; pin navigation to the aggregate backup.
+let recoverySet = '';
+function navigateResource(change){
+ change();++requestVersion;loading=false;point=null;currentPlan=null;selected.clear();opened='';renderAccount();
+}
 const notice = text => { $('notice').textContent = text; };
 const stamp = value => value ? new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'}) : 'Not captured';
 const shortID = id => `${id.slice(0,12)}…`;
@@ -31,7 +36,7 @@ async function refresh(){
  const accounts=new Map();for(const p of data.points)if(p.available)accounts.set(accountKey(p),p.account);
  if(!accounts.has(account))account=accounts.keys().next().value||'';
  $('accounts').replaceChildren();
- for(const [key,name]of accounts){const b=node('button',name,key===account?'active':'');b.type='button';b.onclick=()=>{account=key;++requestVersion;loading=false;point=null;currentPlan=null;selected.clear();opened='';renderAccount();};b.dataset.account=key;$('accounts').append(b);}
+ for(const [key,name]of accounts){const b=node('button',name,key===account?'active':'');b.type='button';b.onclick=()=>{navigateResource(()=>{account=key;});};b.dataset.account=key;$('accounts').append(b);}
  if(!data.points.length)notice('No captured restore points. Store a native capture in the dedicated test repository first.');
  renderAccount();
 }
@@ -39,15 +44,22 @@ function renderAccount(){
  document.querySelectorAll('[data-account]').forEach(n=>n.classList.toggle('active',n.dataset.account===account));
  const accountPoints=catalog.points.filter(p=>p.available&&accountKey(p)===account);
  const services=[...new Set(accountPoints.map(p=>p.service||'Mail'))];if(!services.includes(service))service=services[0]||'Mail';
- if(catalog.collections){$('services').replaceChildren();for(const name of services){const button=node('button',name,name===service?'service active':'service');button.onclick=()=>{service=name;++requestVersion;point=null;selected.clear();opened='';renderAccount();};$('services').append(button);}}
+ if(catalog.collections){$('services').replaceChildren();for(const name of services){const button=node('button',name,name===service?'service active':'service');button.onclick=()=>{navigateResource(()=>{service=name;});};$('services').append(button);}}
  let points=accountPoints.filter(p=>(p.service||'Mail')===service);
- if(catalog.collections){const folders=new Map();for(const p of points)if(!folders.has(p.folderId))folders.set(p.folderId,p.folder);if(!folders.has(resourceFolder))resourceFolder=folders.keys().next().value||'';const nav=$('folders');nav.replaceChildren();for(const [id,name]of folders){const button=node('button',name,id===resourceFolder?'active':'');button.onclick=()=>{resourceFolder=id;++requestVersion;point=null;selected.clear();opened='';renderAccount();};nav.append(button);}points=points.filter(p=>p.folderId===resourceFolder);}
+ if(catalog.collections){const folders=new Map();for(const p of points)if(!folders.has(p.folderId))folders.set(p.folderId,p.folder);if(!folders.has(resourceFolder))resourceFolder=folders.keys().next().value||'';const nav=$('folders');nav.replaceChildren();for(const [id,name]of folders){const button=node('button',name,id===resourceFolder?'active':'');button.onclick=()=>{navigateResource(()=>{resourceFolder=id;});};nav.append(button);}points=points.filter(p=>p.folderId===resourceFolder);}
  const previous=point?.snapshot||'';$('point').replaceChildren(new Option('Choose a captured restore point',''));
  for(const p of points)$('point').append(new Option(`${stamp(p.pageTime||p.captured)} · ${p.folder} · ${p.items} items · ${shortID(p.snapshot)}`,p.snapshot));
  const damaged=catalog.points.filter(p=>!p.available).length;
  if(damaged)notice(`${damaged} restore point(s) could not be verified and are unavailable. Inspect repository integrity.`);
- if(previous&&points.some(p=>p.snapshot===previous)){$('point').value=previous;}
- else{point=null;selected.clear();renderPoint();}
+ const target=points.find(p=>p.snapshot===previous)||
+  (recoverySet?points.find(p=>p.recoverySet===recoverySet):null);
+ if(target){
+  $('point').value=target.snapshot;
+  if(point?.snapshot!==target.snapshot)loadPoint(target.snapshot);
+ }else{
+  point=null;currentPlan=null;selected.clear();renderPoint();
+  if(recoverySet)notice('This folder or service is unavailable in the selected recovery point. Choose another point explicitly to change it.');
+ }
 }
 async function loadPoint(id){
  const version=++requestVersion;selected.clear();opened='';currentPlan=null;point=null;loading=true;renderPoint();
@@ -125,7 +137,11 @@ function basket(){
 }
 $('login-form').onsubmit=async e=>{e.preventDefault();try{await api('/login',{token:$('token').value});$('token').value='';$('login-error').textContent='';await refresh();$('login').hidden=true;$('app').hidden=false;}catch(e){$('login-error').textContent=e.message;}};
 $('refresh').onclick=()=>refresh().catch(e=>notice(e.message));
-$('point').onchange=()=>loadPoint($('point').value);
+$('point').onchange=()=>{
+ const id=$('point').value;
+ recoverySet=catalog.points.find(p=>p.snapshot===id)?.recoverySet||'';
+ loadPoint(id);
+};
 for(const id of ['search','attachments','sort'])$(id).addEventListener('input',()=>{currentPage=0;renderRows();basket();});
 $('clear').onclick=()=>{selected.clear();renderRows();basket();};
 $('select-all').onchange=()=>{const value=$('select-all').checked;for(const it of matching())value?selected.add(it.id):selected.delete(it.id);renderRows();basket();};

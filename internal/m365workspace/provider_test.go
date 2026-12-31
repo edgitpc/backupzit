@@ -20,7 +20,7 @@ func TestConsoleProviderRequiresActorCSRFAndStepUp(t *testing.T) {
 	original, ref := workspaceFixtureHTML(t, nil, "<p>Archived HTML</p><script>window.parent.bad=true</script>")
 	var calls atomic.Int32
 	data := &DataSource{Catalog: func(context.Context) ([]PointSummary, error) {
-		return []PointSummary{{ID: ref, Available: true, Account: "source@example.test", Tenant: tenant, Service: "Mail", Items: 1}}, nil
+		return []PointSummary{{RecoverySet: "aggregate-backup-1", ID: ref, Available: true, Account: "source@example.test", Tenant: tenant, Service: "Mail", Items: 1}}, nil
 	}, Load: func(ctx context.Context, id string) (*m365native.RepositorySample, error) {
 		return m365native.LoadRepositorySample(ctx, original.opts.Repository, original.opts.KeyFile, id)
 	}, Preview: func(ctx context.Context, ref, id string) (*ItemPreview, error) {
@@ -61,7 +61,7 @@ func TestConsoleProviderRequiresActorCSRFAndStepUp(t *testing.T) {
 	if got := request("GET", "/api/catalog", "", nil, false); got.Code != 401 {
 		t.Fatal("anonymous console actor accepted", got.Code)
 	}
-	if got := request("GET", "/api/catalog", "alice", nil, false); got.Code != 200 || !strings.Contains(got.Body.String(), `"console":true`) {
+	if got := request("GET", "/api/catalog", "alice", nil, false); got.Code != 200 || (!strings.Contains(got.Body.String(), `"console":true`) || !strings.Contains(got.Body.String(), `"recoverySet":"aggregate-backup-1"`)) {
 		t.Fatal(got.Code, got.Body.String())
 	}
 	if got := request("POST", "/api/plan", "alice", map[string]any{"snapshot": ref, "items": []string{"one"}, "destination": "target@example.test"}, false); got.Code != 403 {

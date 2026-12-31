@@ -304,18 +304,19 @@ func (w *Workspace) load(ctx context.Context, id string) (*m365native.Repository
 }
 
 type PointSummary struct {
-	PageTime  time.Time `json:"pageTime,omitempty"`
-	ID        string    `json:"snapshot"`
-	Service   string    `json:"service"`
-	Captured  time.Time `json:"captured"`
-	Tenant    string    `json:"tenant"`
-	Mailbox   string    `json:"mailbox"`
-	Account   string    `json:"account"`
-	Folder    string    `json:"folder"`
-	FolderID  string    `json:"folderId"`
-	Items     int       `json:"items"`
-	Readable  bool      `json:"readable"`
-	Available bool      `json:"available"`
+	RecoverySet string    `json:"recoverySet,omitempty"`
+	PageTime    time.Time `json:"pageTime,omitempty"`
+	ID          string    `json:"snapshot"`
+	Service     string    `json:"service"`
+	Captured    time.Time `json:"captured"`
+	Tenant      string    `json:"tenant"`
+	Mailbox     string    `json:"mailbox"`
+	Account     string    `json:"account"`
+	Folder      string    `json:"folder"`
+	FolderID    string    `json:"folderId"`
+	Items       int       `json:"items"`
+	Readable    bool      `json:"readable"`
+	Available   bool      `json:"available"`
 }
 
 type catalogPoint = PointSummary
