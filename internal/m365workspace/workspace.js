@@ -26,6 +26,16 @@ async function api(path, body) {
 function node(tag,text,cls) {const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function accountKey(p){return `${p.tenant}/${p.mailbox}`;}
 function messageLabel(item){return item.preview?.subject || (item.preview ? '(No subject)' : `Message ${item.file} — preview not captured`);}
+function hasAttachments(item){return item.preview?.hasAttachments===true||(item.attachments?.length||0)>0;}
+function attachmentIndicator(){
+ const ns='http://www.w3.org/2000/svg',icon=document.createElementNS(ns,'svg');
+ icon.classList.add('attachment-indicator');icon.setAttribute('viewBox','0 0 24 24');
+ icon.setAttribute('role','img');icon.setAttribute('aria-label','Has attachments');
+ const title=document.createElementNS(ns,'title');title.textContent='Has attachments';icon.append(title);
+ const path=document.createElementNS(ns,'path');
+ path.setAttribute('d','M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l10.6-10.6a4 4 0 0 1 5.66 5.66L9.41 17.41a2 2 0 0 1-2.83-2.83l9.2-9.19');
+ icon.append(path);return icon;
+}
 let catalogQuery = '', catalogBack = [], catalogVersion = 0, catalogLoading = false;
 function historyControls(){
  const managed=!!catalog?.console;
@@ -118,7 +128,7 @@ function matching(){
  const q=$('search').value.toLocaleLowerCase().trim();const attach=$('attachments').checked;
  return [...(point?.manifest.items||[])].filter(item=>{
   const p=item.preview;
-  if(attach&&p?.hasAttachments!==true)return false;
+  if(attach&&!hasAttachments(item))return false;
   return !q||[p?.subject,p?.senderName,p?.senderAddress,p?.to,p?.cc,p?.body].filter(Boolean).join('\n').toLocaleLowerCase().includes(q);
  }).sort((a,b)=>{const x=a.preview||{},y=b.preview||{};switch($('sort').value){case'subject':return(x.subject||'').localeCompare(y.subject||'');case'sender':return(x.senderName||x.senderAddress||'').localeCompare(y.senderName||y.senderAddress||'');default:return new Date(y.received||0)-new Date(x.received||0);}});
 }
@@ -132,10 +142,12 @@ function renderRows(){
   check.onchange=()=>{check.checked?selected.add(item.id):selected.delete(item.id);basket();};
   const first=node('td');first.append(check);
   const content=node('td'),button=node('button',undefined,'message-open');button.type='button';
-  button.append(node(item.preview?.read===false?'strong':'span',messageLabel(item)));
+  const subject=node('span',undefined,'message-subject');
+  subject.append(node(item.preview?.read===false?'strong':'span',messageLabel(item)));
+  if(hasAttachments(item))subject.append(attachmentIndicator());
+  button.append(subject);
   button.append(node('span',catalog?.collections&&service!=='Mail'?`${item.bytes||0} archived bytes`:item.preview?[item.preview.senderName,item.preview.senderAddress].filter(Boolean).join(' · ')||'Sender not captured':'Native payload available','sender'));
-  if(item.preview?.hasAttachments)button.append(node('span','Has attachments · names not captured','sender'));
-  button.onclick=async()=>{opened=item.id;renderRows();showPreview(item);if(catalog.collections){const ref=point.snapshot;try{const data=await api(`/api/item?snapshot=${encodeURIComponent(ref)}&item=${encodeURIComponent(item.id)}`);if(point?.snapshot!==ref||opened!==item.id)return;item.preview=data.preview;item.attachments=data.attachments;item.downloadable=data.downloadable;point.htmlPreviews ||= {};point.htmlPreviews[item.id]=data.htmlURL;showPreview(item);}catch(e){notice(e.message);}}};content.append(button);
+  button.onclick=async()=>{opened=item.id;renderRows();showPreview(item);if(catalog.collections){const ref=point.snapshot;try{const data=await api(`/api/item?snapshot=${encodeURIComponent(ref)}&item=${encodeURIComponent(item.id)}`);if(point?.snapshot!==ref||opened!==item.id)return;item.preview=data.preview;item.attachments=data.attachments;item.downloadable=data.downloadable;point.htmlPreviews ||= {};point.htmlPreviews[item.id]=data.htmlURL;renderRows();showPreview(item);}catch(e){notice(e.message);}}};content.append(button);
   const date=node('td',catalog?.collections&&service!=='Mail'?stamp(point.manifest.capturedAt):item.preview?.received?stamp(item.preview.received):'Not captured','date');
   tr.append(first,content,date);$('rows').append(tr);
  }
